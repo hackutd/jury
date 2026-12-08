@@ -1,3 +1,4 @@
+import { Helmet } from 'react-helmet';
 import Back from '../../components/Back';
 import Container from '../../components/Container';
 import JuryHeader from '../../components/JuryHeader';
@@ -5,6 +6,9 @@ import JuryHeader from '../../components/JuryHeader';
 const Hidden = () => {
     return (
         <>
+            <Helmet>
+                <title>Account Disabled | Judging | Jury</title>
+            </Helmet>
             <JuryHeader withLogout />
             <Container className="px-2 justify-start">
                 <Back location="/judge" className="self-start" />

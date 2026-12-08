@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import { twMerge } from 'tailwind-merge';
 import Paragraph from '../Paragraph';
 import { getRequest } from '../../api';
@@ -44,6 +45,9 @@ const ProjectDisplay = (props: ProjectDisplayProps) => {
 
     return (
         <div className={twMerge('px-2', props.className)}>
+            <Helmet>
+                <title>{`${project.name} | Live Judging | Jury`}</title>
+            </Helmet>
             <h1 className="text-3xl mb-0 font-bold">
                 <a href={project.url} target="_blank" rel="noopener noreferrer">
                     {project.name}

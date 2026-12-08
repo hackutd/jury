@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Cookies from 'universal-cookie';
 import Button from '../../components/Button';
@@ -116,6 +117,9 @@ const JudgeLogin = () => {
 
     return (
         <>
+            <Helmet>
+                <title>Judge Login | Jury</title>
+            </Helmet>
             <JuryHeader />
             <Container>
                 <PasswordInput

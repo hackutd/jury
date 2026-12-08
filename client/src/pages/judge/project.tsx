@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import { useParams } from 'react-router-dom';
 import Container from '../../components/Container';
 import JuryHeader from '../../components/JuryHeader';
@@ -66,6 +67,9 @@ const Project = () => {
 
     return (
         <>
+            <Helmet>
+                <title>{`${project.name} | Judging | Jury`}</title>
+            </Helmet>
             <JuryHeader withLogout />
             <Container noCenter={true} className="px-2">
                 <Back location="/judge" />

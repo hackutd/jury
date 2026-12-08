@@ -1,4 +1,5 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Helmet } from 'react-helmet';
 import Container from '../components/Container';
 import JuryHeader from '../components/JuryHeader';
 import { useEffect, useState } from 'react';
@@ -87,6 +88,9 @@ const AddSelf = () => {
 
     return (
         <>
+            <Helmet>
+                <title>Add Judge | Jury</title>
+            </Helmet>
             <JuryHeader />
             <Container>
                 <h1 className="text-3xl">Add Judge Form</h1>

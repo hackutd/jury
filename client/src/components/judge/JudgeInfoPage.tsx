@@ -1,3 +1,4 @@
+import { Helmet } from 'react-helmet';
 import Back from '../Back';
 import Container from '../Container';
 import JuryHeader from '../JuryHeader';
@@ -17,6 +18,9 @@ interface JudgeInfoPageProps {
 const JudgeInfoPage = (props: JudgeInfoPageProps) => {
     return (
         <>
+            <Helmet>
+                <title>{`${props.title} | Live Judging | Jury`}</title>
+            </Helmet>
             <JuryHeader withLogout />
             <Container className="px-2 justify-start">
                 <Back location="/judge" className="self-start" />

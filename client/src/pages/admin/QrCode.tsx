@@ -1,5 +1,6 @@
 import qr from 'qr.js';
 import { createRef, useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import JuryHeader from '../../components/JuryHeader';
 import { useSearchParams } from 'react-router-dom';
 import { getRequest, postRequest } from '../../api';
@@ -102,6 +103,9 @@ const QrCode = () => {
 
     return (
         <>
+            <Helmet>
+                <title>{`${track ? `${track} Judging QR Code` : 'Judging QR Code'} | Admin | Jury`}</title>
+            </Helmet>
             <JuryHeader withBack withLogout isAdmin backLocation="/admin/add-judges" />
             <div className="flex items-center flex-col mt-4">
                 <h1 className="text-3xl mb-4 text-light font-bold">{track} Judging QR Code</h1>
