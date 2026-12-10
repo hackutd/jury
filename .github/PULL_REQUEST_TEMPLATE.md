@@ -2,7 +2,7 @@
 
 [Describe the issue that this fixes or the feature that this adds]
 
-### Fixes #[Issue]
+### Fixes #<Issue>
 
 ### Type of Change
 
@@ -15,8 +15,12 @@ Delete options that do not apply:
 - Documentation (works on updating the documentation)
 - Test (write test cases (huge w if u do this voluntarily))
 - Revert (oopsie, undo a commit or change)
+- **Breaking Change** (Breaks existing functionality--needs more thorough testing)
 
-### Is this a breaking change?
+### Checklist
 
-- [ ] Yes
-- [ ] No
+- [ ] Code follows the [Core Development Principles](https://jury.mikz.dev/docs/details/principles)
+- [ ] Documentation has been updated (or verify that documentation does not need updating)
+- [ ] All existing functionality still works (except for breaking changes)
+- [ ] My PR is not AI slop--I know what the code does and have manually reviewed the changes
+- [ ] My code has been reviewed by at least one reviewer

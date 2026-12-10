@@ -21,3 +21,7 @@ The best way to keep the code as readable as possible is to be consistent with t
 ## 4. Document Document Document
 
 As you can see from this entire site, documentation is one of the most important parts of maintaining code for a long time. Whenever you make a change to the core functionality or add a feature to a page, make sure to document it throughly or create an issue for someone else to document. This allows for the documentation to keep up with the code--resulting in a better user experience for both the users of Jury as well as the developers.
+
+## 5. Agentic Development
+
+Jury was built without the help of agents, but it should be maintained and developed with agents moving forward. However, this does not mean AI slop is accepted within the repo. You must ensure that all AI-generated code is reviewed and the developer is responsible for any code that is written. Keep in mind that tech debt is real and AI-generated code can exacerbate this debt. In summary: use AI mindfully but readily!
