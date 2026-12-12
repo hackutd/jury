@@ -347,34 +347,31 @@ func DeleteJudge(ctx *gin.Context) {
 		// Get judge data
 		judge, err := database.FindJudge(state.Db, sc, judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "could not get judge: " + err.Error()})
-			return err
+			return fmt.Errorf("could not get judge: %w", err)
 		}
 
 		// Delete judge from database
 		err = database.DeleteJudgeById(state.Db, sc, judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting judge from database: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting judge from database: %w", err)
 		}
 
 		// Decrement the seen number of all projects in the judge's seen_projects array
 		err = database.DecrementDeletedJudgeSeen(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "could not decrement seen for judged projects: " + err.Error()})
-			return err
+			return fmt.Errorf("could not decrement seen for judged projects: %w", err)
 		}
 
 		// Delete all flags for judge
 		err = database.DeleteFlagsCascade(state.Db, sc, nil, &judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting flags for judge: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting flags for judge: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -975,27 +972,25 @@ func ReassignJudgeGroups(ctx *gin.Context) {
 	// Run the remaining actions in a transaction
 	err := database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get options from database
-		options, err := database.GetOptions(state.Db, ctx)
+		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Don't do if not enabled
 		if !options.MultiGroup {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "multi-group not enabled"})
-			return errors.New("multi-group not enabled")
+			return httpError(http.StatusBadRequest, "multi-group not enabled")
 		}
 
 		// Reassign judge groups
 		err = database.PutJudgesInGroups(state.Db)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reassigning judge groups: " + err.Error()})
-			return err
+			return fmt.Errorf("error reassigning judge groups: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
