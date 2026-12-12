@@ -6,7 +6,7 @@ on:
 
 jobs:
   backend-test:
-    name: Run Backend Tests
+    name: Run Backend Tests (integration)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -22,3 +22,21 @@ jobs:
           EMAIL_PASSWORD=test
           EOF
           ./scripts/test-runner.sh
+
+  backend-unit:
+    name: Run Go Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+
+      - name: Run Go unit tests
+        run: go test ./...
