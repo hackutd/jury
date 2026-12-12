@@ -64,6 +64,7 @@ services:
         environment:
             - MONGODB_URI=mongodb://admin:admin@mongo:27017/
             - LOG_LEVEL=${LOG_LEVEL:-info}
+            - TEST_FILTER=${TEST_FILTER:-}
             - ADMIN_PASSWORD=${JURY_ADMIN_PASSWORD}
             - API_URL=http://go-dev:8000/api
         build:

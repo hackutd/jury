@@ -339,6 +339,39 @@ func QRAddGarbageCodeDoesNotCreateJudge(context *util.Context) util.Result {
 	return util.ResultOk()
 }
 
+// QRAddInvalidEmailRejected verifies that /qr/add rejects an invalid email with
+// a readable 400 and a single JSON body, and does not create a judge.
+func QRAddInvalidEmailRejected(context *util.Context) util.Result {
+	listBefore := util.GetRequest(context.Logger, "/judge/list", util.AdminAuth())
+	countBefore := countJudgesInList(listBefore)
+
+	status, res := util.PostRequestWithStatus(context.Logger, "/qr/add", util.H{
+		"name":  "Invalid Email Judge",
+		"email": "not-an-email",
+		"notes": "",
+		"code":  "whatever",
+	}, util.DefaultAuth())
+
+	if status != 400 {
+		return util.NewResult(false, fmt.Sprintf("POST /qr/add with an invalid email should return 400, got %d: %s", status, res))
+	}
+
+	var body map[string]any
+	if err := json.Unmarshal([]byte(res), &body); err != nil {
+		return util.NewResult(false, fmt.Sprintf("POST /qr/add response should be a single JSON object, got %q", res))
+	}
+	if msg, _ := body["error"].(string); msg == "" {
+		return util.NewResult(false, fmt.Sprintf("POST /qr/add response should include an error message, got %q", res))
+	}
+
+	listAfter := util.GetRequest(context.Logger, "/judge/list", util.AdminAuth())
+	if countJudgesInList(listAfter) != countBefore {
+		return util.NewResult(false, "POST /qr/add with an invalid email must not create a judge")
+	}
+
+	return util.ResultOk()
+}
+
 // QRValidFlowStillWorks verifies the legitimate QR signup flow still works
 // after the fix: generate a code as admin, verify it, then use it to add a judge.
 func QRValidFlowStillWorks(context *util.Context) util.Result {
@@ -355,10 +388,10 @@ func QRValidFlowStillWorks(context *util.Context) util.Result {
 	}
 
 	addRes := util.PostRequest(context.Logger, "/qr/add", util.H{
-		"name":  "Legitimate QR Judge",
-		"email": "qr_judge@example.com",
-		"notes": "",
-		"code":  qrCode,
+		"name":    "Legitimate QR Judge",
+		"email":   "qr_judge@example.com",
+		"notes":   "",
+		"code":    qrCode,
 		"no_send": true,
 	}, util.DefaultAuth())
 	if !util.IsOk(addRes) {

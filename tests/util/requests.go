@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -13,35 +14,57 @@ import (
 	"github.com/valyala/fastjson"
 )
 
+const (
+	backendWaitTimeout  = 3 * time.Minute
+	backendWaitInterval = 5 * time.Second
+)
+
 type H map[string]any
 
-// WaitForBackend will wait for the backend to load, checking the URL every 5 seconds
+// WaitForBackend will wait for the backend to load, checking the URL every 5 seconds.
+// Gives up after a timeout to not block CI.
 func WaitForBackend(logger *Logger) error {
 	logger.Log(Info, "Waiting for backend to load...\n")
 
 	url := getBaseUrl()
-	retry := 3 // Retry 3 times before giving up
+	deadline := time.Now().Add(backendWaitTimeout)
 
 	for {
 		res, err := http.Get(url)
 		if err != nil {
-			if retry < 0 {
-				logger.Log(Error, "Error: failed to connect to backend. Aborting.")
-				return errors.New("failed to connect to backend")
+			if time.Now().After(deadline) {
+				logger.Log(Error, "Error: failed to connect to backend after %s. Aborting.\n", backendWaitTimeout)
+				return fmt.Errorf("failed to connect to backend at %s: %w", url, err)
 			}
 
 			logger.Log(Info, "Error sending GET request to %s, waiting 5 seconds: %s\n", url, err.Error())
-			time.Sleep(5 * time.Second)
-			retry--
+			time.Sleep(backendWaitInterval)
 			continue
 		}
 
-		if res.StatusCode == http.StatusOK {
+		status := res.StatusCode
+		res.Body.Close()
+
+		if status == http.StatusOK {
 			logger.LogLn(Info, "Backend loaded")
-			break
+			return nil
 		}
+
+		if time.Now().After(deadline) {
+			logger.Log(Error, "Error: backend at %s did not become ready after %s (last status %d). Aborting.\n", url, backendWaitTimeout, status)
+			return fmt.Errorf("backend at %s did not become ready: last status %d", url, status)
+		}
+
+		logger.Log(Info, "Backend not ready (status %d), waiting 5 seconds\n", status)
+		time.Sleep(backendWaitInterval)
 	}
-	return nil
+}
+
+// ResetDatabase clears the database through the admin API so a test group
+// starts from a known state.
+func ResetDatabase(logger *Logger) Result {
+	res := PostRequest(logger, "/admin/reset", H{"type": "all"}, AdminAuth())
+	return AssertOk(res, "Failed to reset database: "+res)
 }
 
 func GetRequest(logger *Logger, url string, authHeader string) string {
@@ -107,6 +130,65 @@ func PostRequestWithStatus(logger *Logger, url string, body H, authHeader string
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
 	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		logger.Log(Error, "Error sending POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+
+	defer res.Body.Close()
+	resBody, err := io.ReadAll(res.Body)
+	if err != nil {
+		logger.Log(Error, "Error reading response body: %s\n", err.Error())
+		return res.StatusCode, err.Error()
+	}
+
+	logger.Log(Verbose, "Response (%d): %s\n", res.StatusCode, string(resBody))
+
+	return res.StatusCode, string(resBody)
+}
+
+// PostMultipartFile sends a multipart/form-data POST with a single file part
+// and optional text fields. The CSV import endpoints expect this shape.
+func PostMultipartFile(logger *Logger, url string, field string, filename string, content []byte, fields map[string]string, authHeader string) (int, string) {
+	logger.Log(Verbose, "Sending multipart POST request to %s\n", url)
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+
+	for key, value := range fields {
+		if err := writer.WriteField(key, value); err != nil {
+			logger.Log(Error, "Error writing field %s of POST request to %s: %s\n", key, url, err.Error())
+			return 0, err.Error()
+		}
+	}
+
+	part, err := writer.CreateFormFile(field, filename)
+	if err != nil {
+		logger.Log(Error, "Error creating file part of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	if _, err = part.Write(content); err != nil {
+		logger.Log(Error, "Error writing file content of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	if err = writer.Close(); err != nil {
+		logger.Log(Error, "Error closing multipart writer of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+
+	fullUrl := getBaseUrl() + url
+
+	req, err := http.NewRequest("POST", fullUrl, &buf)
+	if err != nil {
+		logger.Log(Error, "Error creating POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
+
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		logger.Log(Error, "Error sending POST request to %s: %s\n", url, err.Error())
