@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"server/models"
 	"server/util"
@@ -459,7 +458,7 @@ func DeleteSeenProject(db *mongo.Database, ctx context.Context, projectId *primi
 func IncrementTrackSeen(db *mongo.Database, ctx context.Context, projectId primitive.ObjectID, track string) error {
 	project, err := FindProject(db, ctx, &projectId)
 	if err != nil {
-		return errors.New("error finding project: " + err.Error())
+		return fmt.Errorf("error finding project: %w", err)
 	}
 	if project.TrackSeen == nil {
 		project.TrackSeen = make(map[string]int64)

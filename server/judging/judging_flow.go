@@ -2,7 +2,7 @@ package judging
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math/rand"
 	"server/database"
 	"server/models"
@@ -26,19 +26,19 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	// Get skipped project from database
 	skippedProject, err := database.FindProject(db, ctx, judge.Current)
 	if err != nil {
-		return errors.New("error finding skipped project in database: " + err.Error())
+		return fmt.Errorf("error finding skipped project in database: %w", err)
 	}
 
 	// Create a new skip object
 	skip, err := models.NewFlag(skippedProject, judge, reason)
 	if err != nil {
-		return errors.New("error creating flag object: " + err.Error())
+		return fmt.Errorf("error creating flag object: %w", err)
 	}
 
 	// Add skipped project to flags database
 	err = database.InsertFlag(db, ctx, skip)
 	if err != nil {
-		return errors.New("error inserting flag into database: " + err.Error())
+		return fmt.Errorf("error inserting flag into database: %w", err)
 	}
 
 	// Add to flagged project if reason is not busy or absent
@@ -63,7 +63,7 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	// Hide the project if it has been skipped for absent more than 3 times
 	err = HideAbsentProject(db, ctx, skippedProject)
 	if err != nil {
-		return errors.New("error hiding absent project: " + err.Error())
+		return fmt.Errorf("error hiding absent project: %w", err)
 	}
 
 	// Don't get a new project if we're not supposed to
@@ -92,7 +92,7 @@ func HideAbsentProject(db *mongo.Database, ctx context.Context, project *models.
 	// Get absent count
 	absent, err := database.GetProjectAbsentCount(db, ctx, projectId)
 	if err != nil {
-		return errors.New("Error getting absent count: " + err.Error())
+		return fmt.Errorf("Error getting absent count: %w", err)
 	}
 
 	// If no more than 3 absences, don't do anything
@@ -103,23 +103,23 @@ func HideAbsentProject(db *mongo.Database, ctx context.Context, project *models.
 	// Hide the project
 	err = database.SetProjectActive(db, ctx, projectId, false)
 	if err != nil {
-		return errors.New("Error hiding project: " + err.Error())
+		return fmt.Errorf("Error hiding project: %w", err)
 	}
 
 	// Delete all absent flags
 	err = database.DeleteAbsentFlags(db, ctx, projectId)
 	if err != nil {
-		return errors.New("Error deleting absent flags: " + err.Error())
+		return fmt.Errorf("Error deleting absent flags: %w", err)
 	}
 
 	// Add a flag to notate that we are automatically hiding the project
 	hideFlag, err := models.NewFlag(project, models.NewDummyJudge(), "hidden-absent")
 	if err != nil {
-		return errors.New("error creating hidden flag object: " + err.Error())
+		return fmt.Errorf("error creating hidden flag object: %w", err)
 	}
 	err = database.InsertFlag(db, ctx, hideFlag)
 	if err != nil {
-		return errors.New("error inserting hidden flag into database: " + err.Error())
+		return fmt.Errorf("error inserting hidden flag into database: %w", err)
 	}
 
 	return nil
@@ -132,7 +132,7 @@ func MoveJudgeGroup(db *mongo.Database, ctx context.Context, judge *models.Judge
 	// Get the number of projects in the group
 	numProjects, err := database.GetNumProjectsInGroup(db, ctx, judge.Group)
 	if err != nil {
-		return errors.New("error getting number of projects in group: " + err.Error())
+		return fmt.Errorf("error getting number of projects in group: %w", err)
 	}
 
 	// Increment the count of projects seen in the group

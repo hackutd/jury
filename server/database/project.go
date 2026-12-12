@@ -2,7 +2,7 @@ package database
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"server/models"
 	"server/util"
 
@@ -327,7 +327,7 @@ func UpdateProjectScores(db *mongo.Database, ctx context.Context, scoreDiff *map
 	opts := options.BulkWrite().SetOrdered(false)
 	_, err := db.Collection("projects").BulkWrite(ctx, models, opts)
 	if err != nil {
-		return errors.New("error updating projects in database: " + err.Error())
+		return fmt.Errorf("error updating projects in database: %w", err)
 	}
 
 	return nil
@@ -378,7 +378,7 @@ func ReassignAllGroupNums(db *mongo.Database, ctx context.Context, op *models.Op
 	opts := options.BulkWrite().SetOrdered(false)
 	_, err = db.Collection("projects").BulkWrite(ctx, models, opts)
 	if err != nil {
-		return errors.New("error updating projects in database: " + err.Error())
+		return fmt.Errorf("error updating projects in database: %w", err)
 	}
 
 	return nil
