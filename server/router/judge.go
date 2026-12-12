@@ -15,6 +15,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
+var errJudgeNoCurrentProject = errors.New("judge has no current project")
+
 // GET /judge - Endpoint to get the judge from the token
 func GetJudge(ctx *gin.Context) {
 	// Get the judge from the context (See middleware.go)
@@ -542,15 +544,26 @@ func JudgeSkip(ctx *gin.Context) {
 		return
 	}
 
-	// Skipped project ID
-	id := judge.Current.Hex()
+	var skippedId string
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
-		// Check if judging is paused
-		options, err := database.GetOptions(state.Db, ctx)
+		// Re-read judge inside transaction to avoid stale state
+		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
+			return err
+		}
+		if freshJudge == nil {
+			return errors.New("judge not found")
+		}
+		if freshJudge.Current == nil {
+			return errJudgeNoCurrentProject
+		}
+		skippedId = freshJudge.Current.Hex()
+
+		// Check if judging is paused
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
 			return err
 		}
 		state.Clock.Mutex.Lock()
@@ -558,22 +571,22 @@ func JudgeSkip(ctx *gin.Context) {
 		state.Clock.Mutex.Unlock()
 
 		// Skip the project
-		err = judging.SkipCurrentProjectWithTx(state.Db, sc, judge, state.Comps, skipReq.Reason, newProj)
-		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return err
-		}
-		return nil
+		return judging.SkipCurrentProjectWithTx(state.Db, sc, freshJudge, state.Comps, skipReq.Reason, newProj)
 	})
 	if err != nil {
+		if errors.Is(err, errJudgeNoCurrentProject) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge has no current project"})
+			return
+		}
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	// Send OK
 	if skipReq.Reason == "busy" {
-		state.Logger.JudgeLogf(judge, "Skipped busy project %s", id)
+		state.Logger.JudgeLogf(judge, "Skipped busy project %s", skippedId)
 	} else {
-		state.Logger.JudgeLogf(judge, "Flagged project %s due to %s", id, skipReq.Reason)
+		state.Logger.JudgeLogf(judge, "Flagged project %s due to %s", skippedId, skipReq.Reason)
 	}
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
@@ -1137,7 +1150,7 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		}
 
 		// Send email to judge
-			if qrReq.NoSend == nil || !*qrReq.NoSend {
+		if qrReq.NoSend == nil || !*qrReq.NoSend {
 			err = funcs.SendJudgeEmail(judge, hostname)
 			if err != nil {
 				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge email: " + err.Error()})
