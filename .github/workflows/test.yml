@@ -6,7 +6,7 @@ on:
 
 jobs:
   backend-test:
-    name: Run Backend Tests (integration)
+    name: Run Backend Integration Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
