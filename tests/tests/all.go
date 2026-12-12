@@ -114,6 +114,49 @@ func RunTests(context *util.Context) int {
 				{Name: "Block Reqs Toggle", Fn: BlockReqsToggle},
 			},
 		},
+		{
+			Name: "CSV & Devpost Imports",
+			Tests: []Test{
+				{Name: "Project CSV Import", Fn: ProjectCsvImport},
+				{Name: "Devpost CSV Import", Fn: DevpostCsvImport},
+				{Name: "Judge CSV Import", Fn: JudgeCsvImport},
+				{Name: "Malformed Project CSV Rejected", Fn: MalformedProjectCsvRejected},
+				{Name: "Invalid Judge Email CSV Rejected", Fn: InvalidJudgeEmailCsvRejected},
+			},
+		},
+		{
+			Name: "Admin Groups & Tracks",
+			Tests: []Test{
+				{Name: "Set Num Groups Updates Options", Fn: SetNumGroupsUpdatesOptions},
+				{Name: "Set Group Sizes Updates Options", Fn: SetGroupSizesUpdatesOptions},
+				{Name: "Set Max Reqs Updates Options", Fn: SetMaxReqsUpdatesOptions},
+				{Name: "Group Info Reflects Settings", Fn: GroupInfoReflectsSettings},
+				{Name: "Swap Judge Groups Wraps", Fn: SwapJudgeGroupsWraps},
+				{Name: "Move Judge To Group", Fn: MoveJudgeToGroup},
+				{Name: "Move Selected Judges To Group", Fn: MoveSelectedJudgesToGroup},
+				{Name: "Move Project To Group", Fn: MoveProjectToGroup},
+				{Name: "Move Selected Projects To Group", Fn: MoveSelectedProjectsToGroup},
+				{Name: "Reassign Project Numbers", Fn: ReassignProjectNumbers},
+				{Name: "Set Tracks Resizes Track Views", Fn: SetTracksResizesTrackViews},
+				{Name: "Set Track Views Validates Length", Fn: SetTrackViewsValidatesLength},
+			},
+		},
+		{
+			Name:  "Exports & Judging Extras",
+			Setup: JudgingTestSetup,
+			Tests: []Test{
+				{Name: "Export Judges CSV", Fn: ExportJudgesCsv},
+				{Name: "Export Projects CSV", Fn: ExportProjectsCsv},
+				{Name: "Export Projects By Challenge Zip", Fn: ExportProjectsByChallengeZip},
+				{Name: "Export Rankings CSV", Fn: ExportRankingsCsv},
+				{Name: "Judged Project Lookup", Fn: JudgedProjectLookup},
+				{Name: "Project Count Reflects Projects", Fn: ProjectCountReflectsProjects},
+				{Name: "Challenges List Exposes Challenge", Fn: ChallengesListExposesChallenge},
+				{Name: "Remove Flag Deletes Flag", Fn: RemoveFlagDeletesFlag},
+				{Name: "Clock Backup Persists State", Fn: ClockBackupPersistsState},
+				{Name: "Copeland Scores Match Ranking", Fn: CopelandScoresMatchRanking},
+			},
+		},
 	}
 
 	// TEST_FILTER narrows a run to matching tests without editing this file.

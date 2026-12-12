@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -129,6 +130,65 @@ func PostRequestWithStatus(logger *Logger, url string, body H, authHeader string
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
 	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		logger.Log(Error, "Error sending POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+
+	defer res.Body.Close()
+	resBody, err := io.ReadAll(res.Body)
+	if err != nil {
+		logger.Log(Error, "Error reading response body: %s\n", err.Error())
+		return res.StatusCode, err.Error()
+	}
+
+	logger.Log(Verbose, "Response (%d): %s\n", res.StatusCode, string(resBody))
+
+	return res.StatusCode, string(resBody)
+}
+
+// PostMultipartFile sends a multipart/form-data POST with a single file part
+// and optional text fields. The CSV import endpoints expect this shape.
+func PostMultipartFile(logger *Logger, url string, field string, filename string, content []byte, fields map[string]string, authHeader string) (int, string) {
+	logger.Log(Verbose, "Sending multipart POST request to %s\n", url)
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+
+	for key, value := range fields {
+		if err := writer.WriteField(key, value); err != nil {
+			logger.Log(Error, "Error writing field %s of POST request to %s: %s\n", key, url, err.Error())
+			return 0, err.Error()
+		}
+	}
+
+	part, err := writer.CreateFormFile(field, filename)
+	if err != nil {
+		logger.Log(Error, "Error creating file part of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	if _, err = part.Write(content); err != nil {
+		logger.Log(Error, "Error writing file content of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	if err = writer.Close(); err != nil {
+		logger.Log(Error, "Error closing multipart writer of POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+
+	fullUrl := getBaseUrl() + url
+
+	req, err := http.NewRequest("POST", fullUrl, &buf)
+	if err != nil {
+		logger.Log(Error, "Error creating POST request to %s: %s\n", url, err.Error())
+		return 0, err.Error()
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
+
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		logger.Log(Error, "Error sending POST request to %s: %s\n", url, err.Error())
