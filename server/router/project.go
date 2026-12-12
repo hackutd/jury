@@ -1,7 +1,9 @@
 package router
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"server/database"
 	"server/funcs"
@@ -55,19 +57,18 @@ func AddDevpostCsv(ctx *gin.Context) {
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting projects into database: " + err.Error()})
-			return err
-		}
-
-		// Reload comparisons
-		err = judging.ReloadComparisons(state.Db, sc, state.Comps)
-		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting projects into database: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	// Reload comparisons after commit (avoid side effects inside tx)
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 
@@ -111,8 +112,7 @@ func AddProject(ctx *gin.Context) {
 		// Get the options from the database
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options from database: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options from database: %w", err)
 		}
 
 		// If the challenge list contains the ignore track, skip the project
@@ -124,15 +124,13 @@ func AddProject(ctx *gin.Context) {
 			}
 		}
 		if ignore {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "project is in an ignored track"})
-			return errors.New("project is in an ignored track")
+			return httpError(http.StatusBadRequest, "project is in an ignored track")
 		}
 
 		// Get max project number
 		tableNum, err := database.GetMaxTableNum(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting max project number from database: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting max project number from database: %w", err)
 		}
 
 		// Create the project
@@ -141,20 +139,19 @@ func AddProject(ctx *gin.Context) {
 		// Insert project
 		err = database.InsertProject(state.Db, sc, project)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting project into database: " + err.Error()})
-			return err
-		}
-
-		// Reload comparisons
-		err = judging.ReloadComparisons(state.Db, sc, state.Comps)
-		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting project into database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	// Reload comparisons after commit (avoid side effects inside tx)
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 
@@ -278,20 +275,18 @@ func AddProjectsCsv(ctx *gin.Context) {
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting projects into database: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting projects into database: %w", err)
 		}
-
-		// Reload comparisons
-		err = judging.ReloadComparisons(state.Db, sc, state.Comps)
-		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
-			return err
-		}
-
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	// Reload comparisons after commit (avoid side effects inside tx)
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 
@@ -363,27 +358,25 @@ func DeleteProject(ctx *gin.Context) {
 		// Delete the project from the database
 		err = database.DeleteProjectById(state.Db, sc, projectObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting project from database: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting project from database: %w", err)
 		}
 
 		// Delete all instances of this project from judges' seen projects array and rankings
 		err = database.DeleteSeenProject(state.Db, sc, &projectObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting instances of project from judges' seen project: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting instances of project from judges' seen project: %w", err)
 		}
 
 		// Delete all flags for this project
 		err = database.DeleteFlagsCascade(state.Db, sc, &projectObjectId, nil)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting flags for project: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting flags for project: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -676,24 +669,20 @@ func MoveProjectGroup(ctx *gin.Context) {
 		// Get options from database
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Make sure valid group
 		if moveReq.Group < 0 || moveReq.Group >= options.NumGroups {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid group number"})
-			return errors.New("invalid group number")
+			return httpError(http.StatusBadRequest, "invalid group number")
 		}
 
 		// Get max number in group
 		currMaxNum, err := database.GetGroupMaxNum(state.Db, sc, moveReq.Group)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting group max number: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting group max number: %w", err)
 		}
 		if currMaxNum == -1 {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting group max number"})
 			return errors.New("error getting group max number")
 		}
 
@@ -708,27 +697,25 @@ func MoveProjectGroup(ctx *gin.Context) {
 
 		// Make sure the group has space (check for max group number and make sure it doesn't exceed)
 		if moveReq.Group < options.NumGroups-1 && currMaxNum >= maxGroupNum {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "group is full, cannot move project to provided group"})
-			return err
+			return httpError(http.StatusBadRequest, "group is full, cannot move project to provided group")
 		}
 
 		// Move the project to the new group
 		err = database.SetProjectNum(state.Db, sc, id, currMaxNum+1, &moveReq.Group)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error moving project group: " + err.Error()})
-			return err
+			return fmt.Errorf("error moving project group: %w", err)
 		}
 
 		// Update judge seen_projects' location
 		err = database.UpdateSeenProjectNumber(state.Db, sc, &id, currMaxNum+1)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "cannot update judges' seen projects: " + err.Error()})
-			return err
+			return fmt.Errorf("cannot update judges' seen projects: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -763,31 +750,28 @@ func MoveProject(ctx *gin.Context) {
 		// Check if there's another project in the new location
 		clash, err := database.FindProjectByLocation(state.Db, sc, moveReq.Location)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error in finding project at new location: " + err.Error()})
-			return err
+			return fmt.Errorf("error in finding project at new location: %w", err)
 		}
 		if clash != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "there is already another project in that location"})
-			return err
+			return httpError(http.StatusBadRequest, "there is already another project in that location")
 		}
 
 		// Move the project!
 		err = database.SetProjectNum(state.Db, sc, id, moveReq.Location, nil)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "cannot set project num: " + err.Error()})
-			return err
+			return fmt.Errorf("cannot set project num: %w", err)
 		}
 
 		// Update judge seen_projects' location
 		err = database.UpdateSeenProjectNumber(state.Db, sc, &id, moveReq.Location)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "cannot update judges' seen projects: " + err.Error()})
-			return err
+			return fmt.Errorf("cannot update judges' seen projects: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -814,24 +798,20 @@ func MoveSelectedProjectsGroup(ctx *gin.Context) {
 		// Get options from database
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Make sure valid group
 		if moveReq.Group < 0 || moveReq.Group >= options.NumGroups {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid group number"})
-			return errors.New("invalid group number")
+			return httpError(http.StatusBadRequest, "invalid group number")
 		}
 
 		// Get max number in group
-		currMaxNum, err := database.GetGroupMaxNum(state.Db, ctx, moveReq.Group)
+		currMaxNum, err := database.GetGroupMaxNum(state.Db, sc, moveReq.Group)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting group max number: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting group max number: %w", err)
 		}
 		if currMaxNum == -1 {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting group max number"})
 			return errors.New("error getting group max number")
 		}
 
@@ -846,20 +826,19 @@ func MoveSelectedProjectsGroup(ctx *gin.Context) {
 
 		// Check if the group has space (check for max group number and make sure it doesn't exceed)
 		if moveReq.Group < options.NumGroups-1 && currMaxNum+int64(len(moveReq.Items)) > maxGroupNum {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "group is full, cannot move projects to provided group"})
-			return errors.New("group is full, cannot move projects to provided group")
+			return httpError(http.StatusBadRequest, "group is full, cannot move projects to provided group")
 		}
 
 		// Move the projects to the new group
-		err = database.SetProjectsNum(state.Db, ctx, moveReq.Items, currMaxNum+1, moveReq.Group)
+		err = database.SetProjectsNum(state.Db, sc, moveReq.Items, currMaxNum+1, moveReq.Group)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error moving projects group: " + err.Error()})
-			return err
+			return fmt.Errorf("error moving projects group: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 

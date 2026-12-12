@@ -2,7 +2,7 @@ package database
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"server/models"
 	"server/util"
 
@@ -152,7 +152,7 @@ func FindActiveProjects(db *mongo.Database, ctx context.Context) ([]*models.Proj
 	if err != nil {
 		return nil, err
 	}
-	err = cursor.All(context.Background(), &projects)
+	err = cursor.All(ctx, &projects)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func CountTrackProjects(db *mongo.Database, track string) (int64, error) {
 
 // SetProjectActive sets the active field of a project (hide or unhide project)
 func SetProjectActive(db *mongo.Database, ctx context.Context, id *primitive.ObjectID, active bool) error {
-	_, err := db.Collection("projects").UpdateOne(context.Background(), gin.H{"_id": id}, gin.H{"$set": gin.H{"active": active}})
+	_, err := db.Collection("projects").UpdateOne(ctx, gin.H{"_id": id}, gin.H{"$set": gin.H{"active": active}})
 	return err
 }
 
@@ -327,7 +327,7 @@ func UpdateProjectScores(db *mongo.Database, ctx context.Context, scoreDiff *map
 	opts := options.BulkWrite().SetOrdered(false)
 	_, err := db.Collection("projects").BulkWrite(ctx, models, opts)
 	if err != nil {
-		return errors.New("error updating projects in database: " + err.Error())
+		return fmt.Errorf("error updating projects in database: %w", err)
 	}
 
 	return nil
@@ -378,7 +378,7 @@ func ReassignAllGroupNums(db *mongo.Database, ctx context.Context, op *models.Op
 	opts := options.BulkWrite().SetOrdered(false)
 	_, err = db.Collection("projects").BulkWrite(ctx, models, opts)
 	if err != nil {
-		return errors.New("error updating projects in database: " + err.Error())
+		return fmt.Errorf("error updating projects in database: %w", err)
 	}
 
 	return nil

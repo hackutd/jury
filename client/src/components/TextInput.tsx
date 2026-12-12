@@ -29,6 +29,12 @@ interface TextInputProps {
 
     /* Number input */
     number?: boolean;
+
+    /* Input type override */
+    type?: string;
+
+    /* Required field */
+    required?: boolean;
 }
 
 const TextInput = (props: TextInputProps) => {
@@ -45,7 +51,7 @@ const TextInput = (props: TextInputProps) => {
             </label>
             <input
                 id={props.label}
-                type={props.number ? 'number' : 'text'}
+                type={props.type || (props.number ? 'number' : 'text')}
                 className={twMerge(
                     'w-full h-10 px-2 text-md rounded-sm border-lightest border-2 focus:border-primary outline-none',
                     props.large && 'text-xl h-12'
@@ -53,6 +59,7 @@ const TextInput = (props: TextInputProps) => {
                 placeholder={props.placeholder || props.label}
                 defaultValue={props.defaultValue}
                 value={props.text}
+                required={props.required}
                 onChange={(e) =>
                     props.setText(props.number ? Number(e.target.value) : (e.target.value as any))
                 }

@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"server/models"
 	"server/util"
@@ -60,6 +59,15 @@ func FindJudgeByToken(db *mongo.Database, token string) (*models.Judge, error) {
 func FindJudgeByCode(db *mongo.Database, ctx context.Context, code string) (*models.Judge, error) {
 	var judge models.Judge
 	err := db.Collection("judges").FindOne(ctx, gin.H{"code": code}).Decode(&judge)
+	if err == mongo.ErrNoDocuments {
+		return nil, nil
+	}
+	return &judge, err
+}
+
+func FindJudgeByEmail(db *mongo.Database, ctx context.Context, email string) (*models.Judge, error) {
+	var judge models.Judge
+	err := db.Collection("judges").FindOne(ctx, gin.H{"email": email}).Decode(&judge)
 	if err == mongo.ErrNoDocuments {
 		return nil, nil
 	}
@@ -459,7 +467,7 @@ func DeleteSeenProject(db *mongo.Database, ctx context.Context, projectId *primi
 func IncrementTrackSeen(db *mongo.Database, ctx context.Context, projectId primitive.ObjectID, track string) error {
 	project, err := FindProject(db, ctx, &projectId)
 	if err != nil {
-		return errors.New("error finding project: " + err.Error())
+		return fmt.Errorf("error finding project: %w", err)
 	}
 	if project.TrackSeen == nil {
 		project.TrackSeen = make(map[string]int64)

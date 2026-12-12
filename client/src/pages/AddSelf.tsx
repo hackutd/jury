@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import Loading from '../components/Loading';
 import TextInput from '../components/TextInput';
 import Button from '../components/Button';
-import { getRequest, postRequest } from '../api';
+import { postRequest } from '../api';
 import { errorAlert } from '../util';
 
 const AddSelf = () => {
@@ -16,6 +16,7 @@ const AddSelf = () => {
     const [track, setTrack] = useState('');
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
+    const [error, setError] = useState('');
 
     useEffect(() => {
         async function checkCode() {
@@ -66,16 +67,33 @@ const AddSelf = () => {
     }, []);
 
     const createJudge = async () => {
+        const trimmedName = name.trim();
+        const trimmedEmail = email.trim();
+
+        if (!trimmedName) {
+            setError('Please enter your name.');
+            return;
+        }
+        if (!trimmedEmail) {
+            setError('Please enter your email address.');
+            return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+            setError('Please enter a valid email address.');
+            return;
+        }
+
+        setError('');
         setLoaded(false);
 
         const res = await postRequest<OkResponse>('/qr/add', '', {
-            name,
-            email,
+            name: trimmedName,
+            email: trimmedEmail,
             track,
             code,
         });
         if (res.status !== 200) {
-            errorAlert(res);
+            setError(res.error || 'Unable to add judge. Please try again.');
             setLoaded(true);
             return;
         }
@@ -101,9 +119,13 @@ const AddSelf = () => {
                     setText={setEmail}
                     label="Email"
                     large
-                    className="mt-2 mb-8"
+                    type="email"
+                    required
+                    className="mt-2 mb-2"
                 />
-                <Button type="primary" onClick={createJudge}>
+                {error && <p className="text-error mb-6 text-center px-4">{error}</p>}
+                {!error && <div className="mb-6" />}
+                <Button type="primary" onClick={createJudge} disabled={!loaded}>
                     Submit
                 </Button>
                 <Loading disabled={loaded} />

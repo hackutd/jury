@@ -15,6 +15,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
+var errJudgeNoCurrentProject = errors.New("judge has no current project")
+
 // GET /judge - Endpoint to get the judge from the token
 func GetJudge(ctx *gin.Context) {
 	// Get the judge from the context (See middleware.go)
@@ -46,8 +48,13 @@ func AddJudge(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
 		return
 	}
+	if !funcs.CheckEmail(judgeReq.Email) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
+		return
+	}
 
 	var judge *models.Judge
+	hostname := util.GetFullHostname(ctx)
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
@@ -56,44 +63,33 @@ func AddJudge(ctx *gin.Context) {
 		if judgeReq.Track == "" {
 			group, err = database.GetMinJudgeGroup(state.Db, sc)
 			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge group: " + err.Error()})
-				return err
+				return fmt.Errorf("error getting judge group: %w", err)
 			}
 		}
 
 		// Create the judge
 		judge = models.NewJudge(judgeReq.Name, judgeReq.Email, judgeReq.Track, judgeReq.Notes, group)
 
-		// Send email if no_send is false
-		if !judgeReq.NoSend {
-			// Get hostname from request
-			hostname := util.GetFullHostname(ctx)
-
-			// Make sure email is right
-			if !funcs.CheckEmail(judge.Email) {
-				ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
-				return errors.New("invalid email")
-			}
-
-			// Send email to judge
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge email: " + err.Error()})
-				return err
-			}
-		}
-
 		// Insert the judge into the database
 		err = database.InsertJudge(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return err
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
+	}
+
+	// Send email after commit (avoid side effects inside retryable tx)
+	if !judgeReq.NoSend {
+		if err = funcs.SendJudgeEmail(judge, hostname); err != nil {
+			state.Logger.AdminLogf("Added judge %s (%s) but failed to send email: %s", judge.Name, judge.Email, err.Error())
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judge created but error sending judge email: " + err.Error()})
+			return
+		}
 	}
 
 	// Send OK
@@ -124,43 +120,46 @@ func LoginJudge(ctx *gin.Context) {
 
 	var judge *models.Judge
 	var token string
+	invalidCode := false
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Find judge by code
-		judge, err := database.FindJudgeByCode(state.Db, sc, loginReq.Code)
+		foundJudge, err := database.FindJudgeByCode(state.Db, sc, loginReq.Code)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error finding judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error finding judge in database: %w", err)
 		}
-		if judge == nil {
-			state.Logger.JudgeLogf(nil, "Invalid judge log in attempt with code %s", loginReq.Code)
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid code"})
-			return err
+		if foundJudge == nil {
+			invalidCode = true
+			return httpError(http.StatusBadRequest, "invalid code")
 		}
 
 		// Generate random 16-character token for judge
-		token, err = util.GenerateToken()
+		newToken, err := util.GenerateToken()
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error generating token: " + err.Error()})
-			return err
+			return fmt.Errorf("error generating token: %w", err)
 		}
 
 		// Update judge in database with new token
-		err = database.UpdateJudgeToken(state.Db, sc, &judge.Id, token)
+		err = database.UpdateJudgeToken(state.Db, sc, &foundJudge.Id, newToken)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge in database: %w", err)
 		}
 
+		judge = foundJudge
+		token = newToken
 		return nil
 	})
 	if err != nil {
+		if invalidCode {
+			state.Logger.JudgeLogf(nil, "Invalid judge log in attempt")
+		}
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
 	// Send OK
-	state.Logger.JudgeLogf(judge, "Log in, assigned token %s", token)
+	state.Logger.JudgeLogf(judge, "Log in")
 	ctx.JSON(http.StatusOK, gin.H{"token": token})
 }
 
@@ -213,22 +212,11 @@ func AddJudgesCsv(ctx *gin.Context) {
 	// Get hostname from request
 	hostname := util.GetFullHostname(ctx)
 
-	// Check all judge emails
+	// Validate all judge emails before DB writes or side effects
 	for _, judge := range judges {
 		if !funcs.CheckEmail(judge.Email) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email: " + judge.Email})
 			return
-		}
-	}
-
-	// Send emails to all judges
-	if !noSend {
-		for _, judge := range judges {
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge " + judge.Name + " email: " + err.Error()})
-				return
-			}
 		}
 	}
 
@@ -237,8 +225,7 @@ func AddJudgesCsv(ctx *gin.Context) {
 		// Determine group numbers for the new judges
 		groups, err := database.GetNextNJudgeGroups(state.Db, sc, len(judges), false)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge groups: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting judge groups: %w", err)
 		}
 
 		// Assign group numbers to the new judges
@@ -249,14 +236,25 @@ func AddJudgesCsv(ctx *gin.Context) {
 		// Insert judges into the database
 		err = database.InsertJudges(state.Db, sc, judges)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting judges into database: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting judges into database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
+	}
+
+	// Send emails after commit (avoid side effects inside retryable tx)
+	if !noSend {
+		for _, judge := range judges {
+			if err = funcs.SendJudgeEmail(judge, hostname); err != nil {
+				state.Logger.AdminLogf("Added %d judges from CSV but failed sending email to %s (%s): %s", len(judges), judge.Name, judge.Email, err.Error())
+				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judges created but error sending judge " + judge.Name + " email: " + err.Error()})
+				return
+			}
+		}
 	}
 
 	// Send OK
@@ -349,34 +347,31 @@ func DeleteJudge(ctx *gin.Context) {
 		// Get judge data
 		judge, err := database.FindJudge(state.Db, sc, judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "could not get judge: " + err.Error()})
-			return err
+			return fmt.Errorf("could not get judge: %w", err)
 		}
 
 		// Delete judge from database
 		err = database.DeleteJudgeById(state.Db, sc, judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting judge from database: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting judge from database: %w", err)
 		}
 
 		// Decrement the seen number of all projects in the judge's seen_projects array
 		err = database.DecrementDeletedJudgeSeen(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "could not decrement seen for judged projects: " + err.Error()})
-			return err
+			return fmt.Errorf("could not decrement seen for judged projects: %w", err)
 		}
 
 		// Delete all flags for judge
 		err = database.DeleteFlagsCascade(state.Db, sc, nil, &judgeObjectId)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error deleting flags for judge: " + err.Error()})
-			return err
+			return fmt.Errorf("error deleting flags for judge: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -542,15 +537,26 @@ func JudgeSkip(ctx *gin.Context) {
 		return
 	}
 
-	// Skipped project ID
-	id := judge.Current.Hex()
+	var skippedId string
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
-		// Check if judging is paused
-		options, err := database.GetOptions(state.Db, ctx)
+		// Re-read judge inside transaction to avoid stale state
+		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
+			return err
+		}
+		if freshJudge == nil {
+			return errors.New("judge not found")
+		}
+		if freshJudge.Current == nil {
+			return errJudgeNoCurrentProject
+		}
+		skippedId = freshJudge.Current.Hex()
+
+		// Check if judging is paused
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
 			return err
 		}
 		state.Clock.Mutex.Lock()
@@ -558,22 +564,22 @@ func JudgeSkip(ctx *gin.Context) {
 		state.Clock.Mutex.Unlock()
 
 		// Skip the project
-		err = judging.SkipCurrentProjectWithTx(state.Db, sc, judge, state.Comps, skipReq.Reason, newProj)
-		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return err
-		}
-		return nil
+		return judging.SkipCurrentProjectWithTx(state.Db, sc, freshJudge, state.Comps, skipReq.Reason, newProj)
 	})
 	if err != nil {
+		if errors.Is(err, errJudgeNoCurrentProject) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge has no current project"})
+			return
+		}
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	// Send OK
 	if skipReq.Reason == "busy" {
-		state.Logger.JudgeLogf(judge, "Skipped busy project %s", id)
+		state.Logger.JudgeLogf(judge, "Skipped busy project %s", skippedId)
 	} else {
-		state.Logger.JudgeLogf(judge, "Flagged project %s due to %s", id, skipReq.Reason)
+		state.Logger.JudgeLogf(judge, "Flagged project %s due to %s", skippedId, skipReq.Reason)
 	}
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
@@ -807,17 +813,17 @@ func JudgeRank(ctx *gin.Context) {
 		return
 	}
 
+	oldRanks := util.RankingToString(judge.Rankings)
+
 	// Wrap in transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 		if options.Deliberation {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "cannot score due to deliberation mode being enabled"})
-			return err
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
 		// Calculate updated rankings
@@ -827,18 +833,17 @@ func JudgeRank(ctx *gin.Context) {
 		// Update the judge's ranking
 		err = database.UpdateJudgeRanking(state.Db, sc, judge.Id, judge.Rankings, agg)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge ranking in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge ranking in database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
 	// Send OK
-	oldRanks := util.RankingToString(judge.Rankings)
 	state.Logger.JudgeLogf(judge, "Updated rankings from %s to %s", oldRanks, util.RankingToString(rankReq.Ranking))
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
@@ -876,31 +881,28 @@ func JudgeStar(ctx *gin.Context) {
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 		if options.Deliberation {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "cannot score due to deliberation mode being enabled"})
-			return err
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
 		// If the project isn't in the judge's seen projects, return an error
 		index := util.FindSeenProjectIndex(judge, projectId)
 		if index == -1 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge hasn't seen project or project is invalid"})
-			return err
+			return httpError(http.StatusBadRequest, "judge hasn't seen project or project is invalid")
 		}
 
 		// Update the judge's object for the project
 		err = database.UpdateJudgeStars(state.Db, sc, judge.Id, index, starReq.Starred)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge starred in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge starred in database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -970,27 +972,25 @@ func ReassignJudgeGroups(ctx *gin.Context) {
 	// Run the remaining actions in a transaction
 	err := database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get options from database
-		options, err := database.GetOptions(state.Db, ctx)
+		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Don't do if not enabled
 		if !options.MultiGroup {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "multi-group not enabled"})
-			return errors.New("multi-group not enabled")
+			return httpError(http.StatusBadRequest, "multi-group not enabled")
 		}
 
 		// Reassign judge groups
 		err = database.PutJudgesInGroups(state.Db)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reassigning judge groups: " + err.Error()})
-			return err
+			return fmt.Errorf("error reassigning judge groups: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -1080,18 +1080,32 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		return
 	}
 
+	// Basic validation before opening a transaction
+	if qrReq.Name == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+	if qrReq.Email == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
+		return
+	}
+	if !funcs.CheckEmail(qrReq.Email) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Please enter a valid email address"})
+		return
+	}
+
 	// Get hostname from request for sending emails
 	hostname := util.GetFullHostname(ctx)
 
 	var judge *models.Judge
+	var track string
 
 	// Run the remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get the options from the database
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Make sure the code is correct and reject empty code
@@ -1100,19 +1114,16 @@ func AddJudgeFromQR(ctx *gin.Context) {
 			expectedCode = options.TrackQRCodes[qrReq.Track]
 		}
 		if qrReq.Code == "" || expectedCode == "" || qrReq.Code != expectedCode {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid QR code"})
-			return err
+			return httpError(http.StatusBadRequest, "invalid QR code")
 		}
 
-		// Check if the judge already exists
-		judge, err = database.FindJudgeByCode(state.Db, sc, qrReq.Code)
+		// Check if the judge already exists (by email)
+		existing, err := database.FindJudgeByEmail(state.Db, sc, qrReq.Email)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error finding judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error finding judge in database: %w", err)
 		}
-		if judge != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge already exists"})
-			return err
+		if existing != nil {
+			return httpError(http.StatusBadRequest, "judge already exists")
 		}
 
 		// Determine group judge should go in
@@ -1120,56 +1131,42 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		if qrReq.Track == "" {
 			group, err = database.GetMinJudgeGroup(state.Db, sc)
 			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge group: " + err.Error()})
-				return err
+				return fmt.Errorf("error getting judge group: %w", err)
 			}
 		}
 
 		// Create the judge
 		judge = models.NewJudge(qrReq.Name, qrReq.Email, qrReq.Track, "", group)
-
-		// SEND EMAILS =============================
-
-		// Make sure email is right
-		if !funcs.CheckEmail(judge.Email) {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
-			return err
-		}
-
-		// Send email to judge
-			if qrReq.NoSend == nil || !*qrReq.NoSend {
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge email: " + err.Error()})
-				return err
-			}
-		}
+		track = judge.Track
 
 		// Insert the judge into the database
 		err = database.InsertJudge(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting judge into database: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting judge into database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	// Guard against early transaction exit leaving judge nil
-	if judge == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "unexpected error creating judge"})
-		return
+	// Send email after commit (avoid side effects inside retryable tx)
+	if qrReq.NoSend == nil || !*qrReq.NoSend {
+		if err := funcs.SendJudgeEmail(judge, hostname); err != nil {
+			state.Logger.AdminLogf("Added judge %s (%s) from QR code but failed to send email: %s", judge.Name, judge.Email, err.Error())
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judge created but error sending judge email: " + err.Error()})
+			return
+		}
 	}
 
 	// Send OK
-	track := ""
-	if qrReq.Track != "" {
-		track = ", track " + qrReq.Track
+	trackLabel := ""
+	if track != "" {
+		trackLabel = ", track " + track
 	}
-	state.Logger.AdminLogf("Added judge %s (%s) from QR code%s", judge.Name, judge.Email, track)
+	state.Logger.AdminLogf("Added judge %s (%s) from QR code%s", judge.Name, judge.Email, trackLabel)
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
 

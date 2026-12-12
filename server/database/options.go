@@ -14,9 +14,10 @@ func GetOptions(db *mongo.Database, ctx context.Context) (*models.Options, error
 	err := db.Collection("options").FindOne(ctx, gin.H{}).Decode(&options)
 
 	// If options does not exist, create it
+	// If options does not exist, create it
 	if err == mongo.ErrNoDocuments {
 		options = *models.NewOptions()
-		_, err = db.Collection("options").InsertOne(context.Background(), options)
+		_, err = db.Collection("options").InsertOne(ctx, options)
 		return &options, err
 	}
 

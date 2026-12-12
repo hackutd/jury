@@ -36,7 +36,7 @@ func FindFlagsByJudge(db *mongo.Database, ctx context.Context, judge *models.Jud
 	if err != nil {
 		return nil, err
 	}
-	err = cursor.All(context.Background(), &flags)
+	err = cursor.All(ctx, &flags)
 	if err != nil {
 		return nil, err
 	}
