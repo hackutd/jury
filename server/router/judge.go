@@ -1092,18 +1092,32 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		return
 	}
 
+	// Basic validation before opening a transaction
+	if qrReq.Name == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+	if qrReq.Email == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
+		return
+	}
+	if !funcs.CheckEmail(qrReq.Email) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Please enter a valid email address"})
+		return
+	}
+
 	// Get hostname from request for sending emails
 	hostname := util.GetFullHostname(ctx)
 
 	var judge *models.Judge
+	var track string
 
 	// Run the remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get the options from the database
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 
 		// Make sure the code is correct and reject empty code
@@ -1112,19 +1126,16 @@ func AddJudgeFromQR(ctx *gin.Context) {
 			expectedCode = options.TrackQRCodes[qrReq.Track]
 		}
 		if qrReq.Code == "" || expectedCode == "" || qrReq.Code != expectedCode {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid QR code"})
-			return err
+			return httpError(http.StatusBadRequest, "invalid QR code")
 		}
 
-		// Check if the judge already exists
-		judge, err = database.FindJudgeByCode(state.Db, sc, qrReq.Code)
+		// Check if the judge already exists (by email)
+		existing, err := database.FindJudgeByEmail(state.Db, sc, qrReq.Email)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error finding judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error finding judge in database: %w", err)
 		}
-		if judge != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge already exists"})
-			return err
+		if existing != nil {
+			return httpError(http.StatusBadRequest, "judge already exists")
 		}
 
 		// Determine group judge should go in
@@ -1132,56 +1143,42 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		if qrReq.Track == "" {
 			group, err = database.GetMinJudgeGroup(state.Db, sc)
 			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge group: " + err.Error()})
-				return err
+				return fmt.Errorf("error getting judge group: %w", err)
 			}
 		}
 
 		// Create the judge
 		judge = models.NewJudge(qrReq.Name, qrReq.Email, qrReq.Track, "", group)
-
-		// SEND EMAILS =============================
-
-		// Make sure email is right
-		if !funcs.CheckEmail(judge.Email) {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
-			return err
-		}
-
-		// Send email to judge
-		if qrReq.NoSend == nil || !*qrReq.NoSend {
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge email: " + err.Error()})
-				return err
-			}
-		}
+		track = judge.Track
 
 		// Insert the judge into the database
 		err = database.InsertJudge(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting judge into database: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting judge into database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	// Guard against early transaction exit leaving judge nil
-	if judge == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "unexpected error creating judge"})
-		return
+	// Send email after commit (avoid side effects inside retryable tx)
+	if qrReq.NoSend == nil || !*qrReq.NoSend {
+		if err := funcs.SendJudgeEmail(judge, hostname); err != nil {
+			state.Logger.AdminLogf("Added judge %s (%s) from QR code but failed to send email: %s", judge.Name, judge.Email, err.Error())
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judge created but error sending judge email: " + err.Error()})
+			return
+		}
 	}
 
 	// Send OK
-	track := ""
-	if qrReq.Track != "" {
-		track = ", track " + qrReq.Track
+	trackLabel := ""
+	if track != "" {
+		trackLabel = ", track " + track
 	}
-	state.Logger.AdminLogf("Added judge %s (%s) from QR code%s", judge.Name, judge.Email, track)
+	state.Logger.AdminLogf("Added judge %s (%s) from QR code%s", judge.Name, judge.Email, trackLabel)
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
 

@@ -65,6 +65,15 @@ func FindJudgeByCode(db *mongo.Database, ctx context.Context, code string) (*mod
 	return &judge, err
 }
 
+func FindJudgeByEmail(db *mongo.Database, ctx context.Context, email string) (*models.Judge, error) {
+	var judge models.Judge
+	err := db.Collection("judges").FindOne(ctx, gin.H{"email": email}).Decode(&judge)
+	if err == mongo.ErrNoDocuments {
+		return nil, nil
+	}
+	return &judge, err
+}
+
 func FindJudgesByTrack(db *mongo.Database, ctx context.Context, track string) ([]*models.Judge, error) {
 	judges := make([]*models.Judge, 0)
 	cursor, err := db.Collection("judges").Find(ctx, gin.H{"track": track})
