@@ -41,20 +41,19 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 		return fmt.Errorf("error inserting flag into database: %w", err)
 	}
 
+	// Update the judge
+	update := gin.H{
+		"$set": gin.H{"current": nil, "last_activity": util.Now()},
+	}
 	// Add to flagged project if reason is not busy or absent
-	push := make(gin.H)
 	if reason != "busy" && reason != "absent" {
-		push["flagged"] = skippedProject.Id
+		update["$push"] = gin.H{"flagged": skippedProject.Id}
 	}
 
-	// Update the judge
 	_, err = db.Collection("judges").UpdateOne(
 		ctx,
 		gin.H{"_id": judge.Id},
-		gin.H{
-			"$set":  gin.H{"current": nil, "last_activity": util.Now()},
-			"$push": push,
-		},
+		update,
 	)
 	if err != nil {
 		return err
