@@ -126,43 +126,46 @@ func LoginJudge(ctx *gin.Context) {
 
 	var judge *models.Judge
 	var token string
+	invalidCode := false
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Find judge by code
-		judge, err := database.FindJudgeByCode(state.Db, sc, loginReq.Code)
+		foundJudge, err := database.FindJudgeByCode(state.Db, sc, loginReq.Code)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error finding judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error finding judge in database: %w", err)
 		}
-		if judge == nil {
-			state.Logger.JudgeLogf(nil, "Invalid judge log in attempt with code %s", loginReq.Code)
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid code"})
-			return err
+		if foundJudge == nil {
+			invalidCode = true
+			return httpError(http.StatusBadRequest, "invalid code")
 		}
 
 		// Generate random 16-character token for judge
-		token, err = util.GenerateToken()
+		newToken, err := util.GenerateToken()
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error generating token: " + err.Error()})
-			return err
+			return fmt.Errorf("error generating token: %w", err)
 		}
 
 		// Update judge in database with new token
-		err = database.UpdateJudgeToken(state.Db, sc, &judge.Id, token)
+		err = database.UpdateJudgeToken(state.Db, sc, &foundJudge.Id, newToken)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge in database: %w", err)
 		}
 
+		judge = foundJudge
+		token = newToken
 		return nil
 	})
 	if err != nil {
+		if invalidCode {
+			state.Logger.JudgeLogf(nil, "Invalid judge log in attempt")
+		}
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
 	// Send OK
-	state.Logger.JudgeLogf(judge, "Log in, assigned token %s", token)
+	state.Logger.JudgeLogf(judge, "Log in")
 	ctx.JSON(http.StatusOK, gin.H{"token": token})
 }
 
@@ -820,17 +823,17 @@ func JudgeRank(ctx *gin.Context) {
 		return
 	}
 
+	oldRanks := util.RankingToString(judge.Rankings)
+
 	// Wrap in transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 		if options.Deliberation {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "cannot score due to deliberation mode being enabled"})
-			return err
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
 		// Calculate updated rankings
@@ -840,18 +843,17 @@ func JudgeRank(ctx *gin.Context) {
 		// Update the judge's ranking
 		err = database.UpdateJudgeRanking(state.Db, sc, judge.Id, judge.Rankings, agg)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge ranking in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge ranking in database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
 	// Send OK
-	oldRanks := util.RankingToString(judge.Rankings)
 	state.Logger.JudgeLogf(judge, "Updated rankings from %s to %s", oldRanks, util.RankingToString(rankReq.Ranking))
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 }
@@ -889,31 +891,28 @@ func JudgeStar(ctx *gin.Context) {
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting options: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting options: %w", err)
 		}
 		if options.Deliberation {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "cannot score due to deliberation mode being enabled"})
-			return err
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
 		// If the project isn't in the judge's seen projects, return an error
 		index := util.FindSeenProjectIndex(judge, projectId)
 		if index == -1 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge hasn't seen project or project is invalid"})
-			return err
+			return httpError(http.StatusBadRequest, "judge hasn't seen project or project is invalid")
 		}
 
 		// Update the judge's object for the project
 		err = database.UpdateJudgeStars(state.Db, sc, judge.Id, index, starReq.Starred)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge starred in database: " + err.Error()})
-			return err
+			return fmt.Errorf("error updating judge starred in database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
