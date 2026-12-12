@@ -142,10 +142,19 @@ A comprehensive framework for testing the backend is contained within the `tests
 To perform the tests, simply run the following:
 
 ```
-docker compose -f docker-compose.test.yml up
+./scripts/test-runner.sh
 ```
 
-This should run through all the tests and output results to `tests/test-log.txt`.
+The script exits non-zero if the tests fail, crash, or a test group cannot be set up, so it is safe to use in CI. It watches the test container for up to 15 minutes by default; set `TEST_TIMEOUT` to change the limit in seconds.
+
+Each test group starts from a freshly reset database and tests run in a fixed order. To run only some tests, set `TEST_FILTER` to a Go regular expression matched against test names or group names, for example:
+
+```
+TEST_FILTER="Heartbeat|Judge Login" ./scripts/test-runner.sh
+TEST_FILTER="Judging Workflow" ./scripts/test-runner.sh
+```
+
+Results are also written to `tests/test-log.txt`.
 
 ## Other Resources
 

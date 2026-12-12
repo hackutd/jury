@@ -2,6 +2,7 @@ package tests
 
 import (
 	"encoding/json"
+	"regexp"
 	"tests/util"
 	"time"
 )
@@ -11,102 +12,147 @@ func jsonUnmarshalList(body string, v any) error {
 	return json.Unmarshal([]byte(body), v)
 }
 
+// Test is a single named integration test.
+type Test struct {
+	Name string
+	Fn   func(*util.Context) util.Result
+}
+
+// TestGroup is an ordered group of tests that share a setup function.
+// Tests run in slice order: a map would randomize it on every run, which makes
+// failures against the shared database intermittent and hard to reproduce.
 type TestGroup struct {
 	Name  string
 	Setup func(*util.Context) util.Result
-	Tests map[string]func(*util.Context) util.Result
+	Tests []Test
 }
 
-func RunTests(context *util.Context) {
+// RunTests runs every test selected by TEST_FILTER and returns the number of
+// failures. A group whose setup, database reset or any test fails contributes
+// to the count, so main can exit non-zero.
+func RunTests(context *util.Context) int {
 	tests := []TestGroup{
 		{
 			Name: "Smoke Tests",
-			Tests: map[string]func(*util.Context) util.Result{
-				"Heartbeat": Heartbeat,
-				"Admin Login":     SmokeAdminLogin,
-				"Admin Auth":      SmokeAdminAuth,
+			Tests: []Test{
+				{Name: "Heartbeat", Fn: Heartbeat},
+				{Name: "Admin Login", Fn: SmokeAdminLogin},
+				{Name: "Admin Auth", Fn: SmokeAdminAuth},
 			},
 		},
 		{
 			Name: "Auth & Access Control",
-			Tests: map[string]func(*util.Context) util.Result{
-				"Unauthenticated Requests Rejected":             UnauthenticatedRequestsRejected,
-				"Invalid Judge Token Rejected":                  InvalidJudgeAuth,
-				"Judge Token Cannot Access Admin Routes":        JudgeTokenCannotAccessAdminRoutes,
-				"Admin Credentials Cannot Act As Judge":         AdminAuthWithJudgeEndpoint,
-				"Empty Bearer Token Rejected":                   EmptyBearerTokenRejected,
-				"Empty Bearer Token Cannot Access Judge Routes": EmptyBearerTokenCannotAccessJudgeRoutes,
-				"Bearer Prefix Only Rejected":                   BearerPrefixOnlyRejected,
-				"Uninitialized Judge Cannot Be Impersonated":    UninitializedJudgeCannotBeImpersonated,
+			Tests: []Test{
+				{Name: "Unauthenticated Requests Rejected", Fn: UnauthenticatedRequestsRejected},
+				{Name: "Invalid Judge Token Rejected", Fn: InvalidJudgeAuth},
+				{Name: "Judge Token Cannot Access Admin Routes", Fn: JudgeTokenCannotAccessAdminRoutes},
+				{Name: "Admin Credentials Cannot Act As Judge", Fn: AdminAuthWithJudgeEndpoint},
+				{Name: "Empty Bearer Token Rejected", Fn: EmptyBearerTokenRejected},
+				{Name: "Empty Bearer Token Cannot Access Judge Routes", Fn: EmptyBearerTokenCannotAccessJudgeRoutes},
+				{Name: "Bearer Prefix Only Rejected", Fn: BearerPrefixOnlyRejected},
+				{Name: "Uninitialized Judge Cannot Be Impersonated", Fn: UninitializedJudgeCannotBeImpersonated},
+				{Name: "Concurrent Logins Do Not Crash Server", Fn: ConcurrentLoginsDoNotCrashServer},
 			},
 		},
 		{
 			Name: "Judge CRUD",
-			Tests: map[string]func(*util.Context) util.Result{
-				"Judge Login With Valid Code":               JudgeLoginWithValidCode,
-				"Judge Login With Invalid Code":             JudgeLoginWithInvalidCode,
-				"Add And Delete Judge":                      AddAndDeleteJudge,
-				"Edit Judge":                               EditJudge,
-				"Hide Judge":                               HideJudge,
-				"Judge Welcome Flow":                       JudgeWelcomeFlow,
-				"Judge Stats Reflect Additions":            JudgeStatsReflectAdditions,
-				"QR Check Empty Code Rejected":              QRCheckEmptyCodeRejected,
-				"QR Check Track Empty Code Rejected":        QRCheckTrackEmptyCodeRejected,
-				"QR Add Empty Code Does Not Create Judge":   QRAddEmptyCodeDoesNotCreateJudge,
-				"QR Add Garbage Code Does Not Create Judge": QRAddGarbageCodeDoesNotCreateJudge,
-				"QR Valid Flow Still Works":                 QRValidFlowStillWorks,
+			Tests: []Test{
+				{Name: "Judge Login With Valid Code", Fn: JudgeLoginWithValidCode},
+				{Name: "Judge Login With Invalid Code", Fn: JudgeLoginWithInvalidCode},
+				{Name: "Add And Delete Judge", Fn: AddAndDeleteJudge},
+				{Name: "Edit Judge", Fn: EditJudge},
+				{Name: "Hide Judge", Fn: HideJudge},
+				{Name: "Judge Welcome Flow", Fn: JudgeWelcomeFlow},
+				{Name: "Judge Stats Reflect Additions", Fn: JudgeStatsReflectAdditions},
+				{Name: "QR Check Empty Code Rejected", Fn: QRCheckEmptyCodeRejected},
+				{Name: "QR Check Track Empty Code Rejected", Fn: QRCheckTrackEmptyCodeRejected},
+				{Name: "QR Add Empty Code Does Not Create Judge", Fn: QRAddEmptyCodeDoesNotCreateJudge},
+				{Name: "QR Add Garbage Code Does Not Create Judge", Fn: QRAddGarbageCodeDoesNotCreateJudge},
+				{Name: "QR Add Invalid Email Rejected", Fn: QRAddInvalidEmailRejected},
+				{Name: "QR Valid Flow Still Works", Fn: QRValidFlowStillWorks},
 			},
 		},
 		{
 			Name: "Project CRUD",
-			Tests: map[string]func(*util.Context) util.Result{
-				"Add Project":                     AddProject,
-				"Add And Delete Project":          AddAndDeleteProject,
-				"Delete Non-Existent Project":     DeleteNonExistentProject,
-				"Edit Project":                    EditProject,
-				"Hide Project":                    HideProject,
-				"Prioritize Project":              PrioritizeProject,
-				"Move Project To Table":           MoveProject,
-				"Public Project List Accessible":  PublicProjectListIsAccessible,
-				"Project Stats Reflect Additions": ProjectStatsReflectAdditions,
+			Tests: []Test{
+				{Name: "Add Project", Fn: AddProject},
+				{Name: "Add And Delete Project", Fn: AddAndDeleteProject},
+				{Name: "Delete Non-Existent Project", Fn: DeleteNonExistentProject},
+				{Name: "Edit Project", Fn: EditProject},
+				{Name: "Hide Project", Fn: HideProject},
+				{Name: "Prioritize Project", Fn: PrioritizeProject},
+				{Name: "Move Project To Table", Fn: MoveProject},
+				{Name: "Public Project List Accessible", Fn: PublicProjectListIsAccessible},
+				{Name: "Project Stats Reflect Additions", Fn: ProjectStatsReflectAdditions},
 			},
 		},
 		{
-			Name: "Judging Workflow",
+			Name:  "Judging Workflow",
 			Setup: JudgingTestSetup,
-			Tests: map[string]func(*util.Context) util.Result{
-				"Judging Standard Path":          JudgingStandardPath,
-				"Judge Does Not Repeat Projects": JudgeDoesNotRepeatProjects,
-				"Skip Project Creates Flag":      SkipProjectCreatesFlag,
-				"Judge Rank Projects":            JudgeRankProjects,
-				"Star Project":                   StarProject,
-				"Judge Notes Update":             JudgeNotesUpdate,
-				"Judge Next With No Projects":    JudgeNextWithNoActiveProjects,
+			Tests: []Test{
+				{Name: "Judging Standard Path", Fn: JudgingStandardPath},
+				{Name: "Judge Does Not Repeat Projects", Fn: JudgeDoesNotRepeatProjects},
+				{Name: "Skip Project Creates Flag", Fn: SkipProjectCreatesFlag},
+				{Name: "Judge Rank Projects", Fn: JudgeRankProjects},
+				{Name: "Star Project", Fn: StarProject},
+				{Name: "Judge Notes Update", Fn: JudgeNotesUpdate},
+				{Name: "Judge Next With No Projects", Fn: JudgeNextWithNoActiveProjects},
+				{Name: "Concurrent Finish Records One Seen Project", Fn: ConcurrentFinishRecordsOneSeenProject},
+				{Name: "Concurrent Skip Creates One Flag", Fn: ConcurrentSkipCreatesOneFlag},
 			},
 		},
 		{
 			Name: "Clock & Admin Settings",
-			Tests: map[string]func(*util.Context) util.Result{
-				"Clock Pause And Unpause":             ClockPauseUnpause,
-				"Clock Reset":                         ClockReset,
-				"Admin Started Reflects Clock":        AdminStartedReflectsClockState,
-				"Get Options Returns Valid Structure": GetOptionsReturnsValidStructure,
-				"Set And Get Judging Timer":           SetAndGetJudgingTimer,
-				"Set Min Views":                       SetMinViews,
-				"Deliberation Toggle":                 DeliberationToggle,
-				"Block Reqs Toggle":                   BlockReqsToggle,
+			Tests: []Test{
+				{Name: "Clock Pause And Unpause", Fn: ClockPauseUnpause},
+				{Name: "Clock Reset", Fn: ClockReset},
+				{Name: "Admin Started Reflects Clock", Fn: AdminStartedReflectsClockState},
+				{Name: "Get Options Returns Valid Structure", Fn: GetOptionsReturnsValidStructure},
+				{Name: "Set And Get Judging Timer", Fn: SetAndGetJudgingTimer},
+				{Name: "Set Min Views", Fn: SetMinViews},
+				{Name: "Deliberation Toggle", Fn: DeliberationToggle},
+				{Name: "Block Reqs Toggle", Fn: BlockReqsToggle},
 			},
 		},
 	}
 
+	// TEST_FILTER narrows a run to matching tests without editing this file.
+	filter, err := compileTestFilter(util.GetOptEnv("TEST_FILTER", ""))
+	if err != nil {
+		context.Logger.Log(util.Error, "Invalid TEST_FILTER regular expression: %s\n", err.Error())
+		return 1
+	}
+	if filter != nil {
+		context.Logger.Log(util.Info, "Filtering tests with TEST_FILTER=%q\n", filter.String())
+	}
+
 	totalErrors := 0
+	matchedTests := 0
 
 	for _, group := range tests {
+		groupTests := selectTests(group, filter)
+		if len(groupTests) == 0 {
+			continue
+		}
+		matchedTests += len(groupTests)
+
 		context.Logger.Log(util.Info, "\n%s\n------------------\n", group.Name)
 		context.Logger.Log(util.Info, "Date/time: %s\n", util.GetDateTime())
-		context.Logger.Log(util.Info, "Found %d tests\n", len(group.Tests))
+		context.Logger.Log(util.Info, "Found %d tests\n", len(groupTests))
 		context.Logger.Log(util.Info, "Running tests...\n")
 		context.Logger.Log(util.Info, "------------------\n")
+
+		// Reset database before each test group run
+		context.Logger.LogLn(util.Info, "Resetting database")
+		if res := util.ResetDatabase(context.Logger); !res.Success {
+			context.Logger.Log(util.Error, "\tFAILED: %s\n", res.Message)
+			context.Logger.LogLn(util.Info, "------------------")
+			context.Logger.LogLn(util.Error, "Could not run tests due to failure of database reset")
+			context.Logger.LogLn(util.Info, "------------------\n")
+			totalErrors++
+			continue
+		}
+		context.Logger.LogLn(util.Info, "\tSuccess")
 
 		errors := 0
 
@@ -120,15 +166,16 @@ func RunTests(context *util.Context) {
 				context.Logger.LogLn(util.Info, "------------------")
 				context.Logger.LogLn(util.Error, "Could not run tests due to failure of setup script")
 				context.Logger.LogLn(util.Info, "------------------\n")
+				totalErrors++
 				continue
 			}
 			context.Logger.LogLn(util.Info, "\tSuccess")
 			time.Sleep(100 * time.Millisecond)
 		}
 
-		for name, test := range group.Tests {
-			context.Logger.Log(util.Info, "Running test: %s\n", name)
-			res := test(context)
+		for _, test := range groupTests {
+			context.Logger.Log(util.Info, "Running test: %s\n", test.Name)
+			res := test.Fn(context)
 			if !res.Success {
 				context.Logger.Log(util.Error, "\tFAILED: %s\n", res.Message)
 				errors++
@@ -151,9 +198,43 @@ func RunTests(context *util.Context) {
 		totalErrors += errors
 	}
 
+	if matchedTests == 0 {
+		context.Logger.Log(util.Error, "No tests matched TEST_FILTER=%q\n", util.GetOptEnv("TEST_FILTER", ""))
+		return 1
+	}
+
 	if totalErrors == 0 {
 		context.Logger.LogLn(util.Info, "Entire test suite passed!")
 	} else {
 		context.Logger.Log(util.Error, "There are %d failing tests across the test suite\n", totalErrors)
 	}
+
+	return totalErrors
+}
+
+// compileTestFilter builds the TEST_FILTER regexp. An empty filter matches
+// everything and is returned as nil.
+func compileTestFilter(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	return regexp.Compile(pattern)
+}
+
+// selectTests returns the tests that match the filter. A filter matches either
+// the test name or the group name, so TEST_FILTER="Judging Workflow" runs the
+// whole group.
+func selectTests(group TestGroup, filter *regexp.Regexp) []Test {
+	if filter == nil {
+		return group.Tests
+	}
+
+	selected := make([]Test, 0, len(group.Tests))
+	groupMatches := filter.MatchString(group.Name)
+	for _, test := range group.Tests {
+		if groupMatches || filter.MatchString(test.Name) {
+			selected = append(selected, test)
+		}
+	}
+	return selected
 }

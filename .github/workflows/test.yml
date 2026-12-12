@@ -8,6 +8,7 @@ jobs:
   backend-test:
     name: Run Backend Tests (integration)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

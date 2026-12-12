@@ -34,5 +34,13 @@ func main() {
 	}
 
 	// Run all tests!
-	tests.RunTests(context)
+	failures := tests.RunTests(context)
+
+	// Exit non-zero whenever anything failed, including a group setup that was
+	// skipped, so the container (and CI) never reports a broken run as a pass.
+	logger.Log(util.Info, "Date/time: %s\n", util.GetDateTime())
+	if failures > 0 {
+		logger.Log(util.Error, "Exiting with %d failure(s)\n", failures)
+		os.Exit(1)
+	}
 }
