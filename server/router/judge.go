@@ -48,8 +48,13 @@ func AddJudge(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
 		return
 	}
+	if !funcs.CheckEmail(judgeReq.Email) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
+		return
+	}
 
 	var judge *models.Judge
+	hostname := util.GetFullHostname(ctx)
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
@@ -58,44 +63,33 @@ func AddJudge(ctx *gin.Context) {
 		if judgeReq.Track == "" {
 			group, err = database.GetMinJudgeGroup(state.Db, sc)
 			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge group: " + err.Error()})
-				return err
+				return fmt.Errorf("error getting judge group: %w", err)
 			}
 		}
 
 		// Create the judge
 		judge = models.NewJudge(judgeReq.Name, judgeReq.Email, judgeReq.Track, judgeReq.Notes, group)
 
-		// Send email if no_send is false
-		if !judgeReq.NoSend {
-			// Get hostname from request
-			hostname := util.GetFullHostname(ctx)
-
-			// Make sure email is right
-			if !funcs.CheckEmail(judge.Email) {
-				ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email"})
-				return errors.New("invalid email")
-			}
-
-			// Send email to judge
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge email: " + err.Error()})
-				return err
-			}
-		}
-
 		// Insert the judge into the database
 		err = database.InsertJudge(state.Db, sc, judge)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return err
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
+	}
+
+	// Send email after commit (avoid side effects inside retryable tx)
+	if !judgeReq.NoSend {
+		if err = funcs.SendJudgeEmail(judge, hostname); err != nil {
+			state.Logger.AdminLogf("Added judge %s (%s) but failed to send email: %s", judge.Name, judge.Email, err.Error())
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judge created but error sending judge email: " + err.Error()})
+			return
+		}
 	}
 
 	// Send OK
@@ -218,22 +212,11 @@ func AddJudgesCsv(ctx *gin.Context) {
 	// Get hostname from request
 	hostname := util.GetFullHostname(ctx)
 
-	// Check all judge emails
+	// Validate all judge emails before DB writes or side effects
 	for _, judge := range judges {
 		if !funcs.CheckEmail(judge.Email) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid email: " + judge.Email})
 			return
-		}
-	}
-
-	// Send emails to all judges
-	if !noSend {
-		for _, judge := range judges {
-			err = funcs.SendJudgeEmail(judge, hostname)
-			if err != nil {
-				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error sending judge " + judge.Name + " email: " + err.Error()})
-				return
-			}
 		}
 	}
 
@@ -242,8 +225,7 @@ func AddJudgesCsv(ctx *gin.Context) {
 		// Determine group numbers for the new judges
 		groups, err := database.GetNextNJudgeGroups(state.Db, sc, len(judges), false)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error getting judge groups: " + err.Error()})
-			return err
+			return fmt.Errorf("error getting judge groups: %w", err)
 		}
 
 		// Assign group numbers to the new judges
@@ -254,14 +236,25 @@ func AddJudgesCsv(ctx *gin.Context) {
 		// Insert judges into the database
 		err = database.InsertJudges(state.Db, sc, judges)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error inserting judges into database: " + err.Error()})
-			return err
+			return fmt.Errorf("error inserting judges into database: %w", err)
 		}
 
 		return nil
 	})
 	if err != nil {
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
+	}
+
+	// Send emails after commit (avoid side effects inside retryable tx)
+	if !noSend {
+		for _, judge := range judges {
+			if err = funcs.SendJudgeEmail(judge, hostname); err != nil {
+				state.Logger.AdminLogf("Added %d judges from CSV but failed sending email to %s (%s): %s", len(judges), judge.Name, judge.Email, err.Error())
+				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "judges created but error sending judge " + judge.Name + " email: " + err.Error()})
+				return
+			}
+		}
 	}
 
 	// Send OK
