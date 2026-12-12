@@ -758,7 +758,7 @@ func SetBlockReqs(ctx *gin.Context) {
 	}
 
 	// Update the limiter
-	state.Limiter.Block = *req.BlockReqs
+	state.Limiter.SetBlock(*req.BlockReqs)
 
 	// Send OK
 	state.Logger.AdminLogf("Updated block requests to %t", *req.BlockReqs)
@@ -792,7 +792,7 @@ func SetMaxReqs(ctx *gin.Context) {
 	}
 
 	// Update the limiter
-	state.Limiter.MaxReqPerMin = int(*req.MaxReqPerMin)
+	state.Limiter.SetMaxReqPerMin(int(*req.MaxReqPerMin))
 
 	// Send OK
 	state.Logger.AdminLogf("Updated max requests to %d", *req.MaxReqPerMin)
