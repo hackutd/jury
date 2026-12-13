@@ -240,6 +240,17 @@ func SetProjectActive(db *mongo.Database, ctx context.Context, id *primitive.Obj
 	return err
 }
 
+// SetProjectHiddenAfterAbsence hides a project and resets its absence counter.
+// Resetting the counter means a project that is unhidden later starts fresh.
+func SetProjectHiddenAfterAbsence(db *mongo.Database, ctx context.Context, id *primitive.ObjectID) error {
+	_, err := db.Collection("projects").UpdateOne(
+		ctx,
+		gin.H{"_id": id},
+		gin.H{"$set": gin.H{"active": false, "absent_count": 0}},
+	)
+	return err
+}
+
 // SetProjectsActive sets the active field of a project (hide or unhide project)
 func SetProjectsActive(db *mongo.Database, ctx context.Context, ids []primitive.ObjectID, active bool) error {
 	_, err := db.Collection("projects").UpdateMany(ctx, gin.H{"_id": gin.H{"$in": ids}}, gin.H{"$set": gin.H{"active": active}})

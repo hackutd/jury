@@ -154,10 +154,11 @@ func DropJudgingData(db *mongo.Database) error {
 		context.Background(),
 		gin.H{},
 		gin.H{"$set": gin.H{
-			"active":      true,
-			"seen":        0,
-			"track_seen":  map[string]int64{},
-			"prioritized": false,
+			"active":       true,
+			"seen":         0,
+			"track_seen":   map[string]int64{},
+			"prioritized":  false,
+			"absent_count": 0,
 		}},
 	)
 	if err != nil {

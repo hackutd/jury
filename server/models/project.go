@@ -23,6 +23,7 @@ type Project struct {
 	Active        bool               `bson:"active" json:"active"`
 	Prioritized   bool               `bson:"prioritized" json:"prioritized"`
 	Group         int64              `bson:"group" json:"group"`
+	AbsentCount   int64              `bson:"absent_count" json:"absent_count"`
 	LastActivity  primitive.DateTime `bson:"last_activity" json:"last_activity"`
 }
 
@@ -43,6 +44,7 @@ func NewProject(name string, location int64, group int64, description string, ur
 		TrackStars:    make(map[string]int64),
 		Active:        true,
 		Prioritized:   false,
+		AbsentCount:   0,
 		LastActivity:  primitive.DateTime(0),
 	}
 }

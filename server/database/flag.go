@@ -43,31 +43,6 @@ func FindFlagsByJudge(db *mongo.Database, ctx context.Context, judge *models.Jud
 	return flags, nil
 }
 
-// GetProjectAbsentCount finds the number of times that a specified project has been skipped.
-func GetProjectAbsentCount(db *mongo.Database, ctx context.Context, projectId *primitive.ObjectID) (int, error) {
-	// Use an aggregation pipeline to count projects with the reason "absent"
-	cursor, err := db.Collection("flags").Aggregate(ctx, []gin.H{
-		{"$match": gin.H{"project_id": projectId, "reason": "absent"}},
-		{"$count": "absent_count"},
-	})
-	if err != nil {
-		return 0, err
-	}
-
-	// Get the count from the cursor
-	var result struct {
-		AbsentCount int `bson:"absent_count"`
-	}
-	if cursor.Next(ctx) {
-		err = cursor.Decode(&result)
-		if err != nil {
-			return 0, err
-		}
-	}
-
-	return result.AbsentCount, nil
-}
-
 // DeleteAbsentFlags deletes all flags with the reason "absent" for a given project ID
 func DeleteAbsentFlags(db *mongo.Database, ctx context.Context, projectId *primitive.ObjectID) error {
 	_, err := db.Collection("flags").DeleteMany(ctx, gin.H{"project_id": projectId, "reason": "absent"})

@@ -2,6 +2,7 @@ package judging
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"server/database"
@@ -11,7 +12,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
+
+// ErrProjectNotFound is returned when a judge's current project no longer
+// exists in the database (for example, because an admin deleted it).
+var ErrProjectNotFound = errors.New("project no longer exists")
+
+// DefaultTrackViews is used when a judge's track or its configured view count
+// is missing, so a renamed or removed track cannot panic /judge/next.
+const DefaultTrackViews = int64(3)
+
+// absentHideThreshold is the number of times a project may be marked absent
+// before it is automatically hidden.
+const absentHideThreshold = int64(3)
 
 func SkipCurrentProject(db *mongo.Database, judge *models.Judge, comps *Comparisons, reason string, getNew bool) error {
 	return database.WithTransaction(db, func(sc mongo.SessionContext) error {
@@ -59,10 +73,12 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 		return err
 	}
 
-	// Hide the project if it has been skipped for absent more than 3 times
-	err = HideAbsentProject(db, ctx, skippedProject)
-	if err != nil {
-		return fmt.Errorf("error hiding absent project: %w", err)
+	// Hide the project if it has been skipped for absent 3 times
+	if reason == "absent" {
+		err = HideAbsentProject(db, ctx, skippedProject)
+		if err != nil {
+			return fmt.Errorf("error hiding absent project: %w", err)
+		}
 	}
 
 	// Don't get a new project if we're not supposed to
@@ -84,23 +100,39 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	return database.UpdateAfterPicked(db, ctx, project, judge)
 }
 
-// HideAbsentProject hides a project if it has been absent more than 3 times.
+// HideAbsentProject records an absent skip and hides a project if it has been
+// absent 3 times. The count is incremented atomically so two concurrent absent
+// skips cannot both read a value below the threshold and miss the hide.
 func HideAbsentProject(db *mongo.Database, ctx context.Context, project *models.Project) error {
 	projectId := &project.Id
 
-	// Get absent count
-	absent, err := database.GetProjectAbsentCount(db, ctx, projectId)
+	// Atomically increment the absent count and get the updated document
+	var updated models.Project
+	err := db.Collection("projects").FindOneAndUpdate(
+		ctx,
+		gin.H{"_id": projectId},
+		gin.H{"$inc": gin.H{"absent_count": 1}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&updated)
 	if err != nil {
-		return fmt.Errorf("Error getting absent count: %w", err)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return fmt.Errorf("error incrementing absent count: %w", ErrProjectNotFound)
+		}
+		return fmt.Errorf("error incrementing absent count: %w", err)
 	}
 
-	// If no more than 3 absences, don't do anything
-	if absent < 3 {
+	// Already hidden by another request
+	if !updated.Active {
 		return nil
 	}
 
-	// Hide the project
-	err = database.SetProjectActive(db, ctx, projectId, false)
+	// If fewer than 3 absences, don't do anything
+	if updated.AbsentCount < absentHideThreshold {
+		return nil
+	}
+
+	// Hide the project and reset the counter so unhiding starts fresh
+	err = database.SetProjectHiddenAfterAbsence(db, ctx, projectId)
 	if err != nil {
 		return fmt.Errorf("Error hiding project: %w", err)
 	}
