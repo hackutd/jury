@@ -347,8 +347,11 @@ func GetNextNJudgeGroups(db *mongo.Database, ctx context.Context, n int, reset b
 	// Get the current number of judges in each group
 	var groupCounts map[int64]int64
 	if reset {
-		// Simply set all group counts to 0
+		// Start every group at zero so a reassign spreads judges evenly
 		groupCounts = make(map[int64]int64, options.NumGroups)
+		for i := int64(0); i < options.NumGroups; i++ {
+			groupCounts[i] = 0
+		}
 	} else {
 		groupCounts = make(map[int64]int64)
 		cursor, err := db.Collection("judges").Aggregate(ctx, []gin.H{
@@ -394,7 +397,7 @@ func GetNextNJudgeGroups(db *mongo.Database, ctx context.Context, n int, reset b
 			}
 		}
 		groupList[i] = minGroup
-		groupCounts[minGroup] -= 1
+		groupCounts[minGroup] += 1
 	}
 
 	return groupList, nil

@@ -430,6 +430,102 @@ func SetTrackViewsValidatesLength(context *util.Context) util.Result {
 	return util.ResultOk()
 }
 
+// ReassignedGroupsAreBalanced verifies that reassigning judges spreads them
+// evenly across the configured groups (B2). Before the fix every judge landed
+// in the same group because the chosen group's count was decremented.
+func ReassignedGroupsAreBalanced(context *util.Context) util.Result {
+	// Reassign touches every non-track judge, so start from a known set.
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/reset", util.H{"type": "judges"}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to reset judges")
+	}
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/num-groups", util.H{"num_groups": 3}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to set num_groups to 3")
+	}
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/options", util.H{"multi_group": true}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to enable multi_group")
+	}
+
+	emails := make([]string, 9)
+	for i := range emails {
+		emails[i] = fmt.Sprintf("reassign_judge_%d@example.com", i+1)
+		if res := addJudgeOnly(context, fmt.Sprintf("Reassign Judge %d", i+1), emails[i]); !res.Success {
+			return res
+		}
+	}
+
+	reassignRes := util.PostRequest(context.Logger, "/judge/reassign", nil, util.AdminAuth())
+	// Restore the default setting regardless of the outcome.
+	restoreRes := util.PostRequest(context.Logger, "/admin/options", util.H{"multi_group": false}, util.AdminAuth())
+	if !util.IsOk(reassignRes) {
+		return util.NewResult(false, "POST /judge/reassign failed: "+reassignRes)
+	}
+	if !util.IsOk(restoreRes) {
+		return util.NewResult(false, "Failed to disable multi_group: "+restoreRes)
+	}
+
+	listRes := util.GetRequest(context.Logger, "/judge/list", util.AdminAuth())
+	counts := make(map[int64]int)
+	for _, email := range emails {
+		groups, res := judgeGroups(listRes, []string{email})
+		if !res.Success {
+			return res
+		}
+		counts[groups[0]]++
+	}
+	for group := int64(0); group < 3; group++ {
+		if counts[group] != 3 {
+			return util.NewResult(false, fmt.Sprintf("9 judges should be split 3/3/3, group %d has %d: %v", group, counts[group], counts))
+		}
+	}
+	if len(counts) != 3 {
+		return util.NewResult(false, fmt.Sprintf("judges should only be placed in groups 0-2, got %v", counts))
+	}
+
+	return util.ResultOk()
+}
+
+// SetTracksPreservesViewsByName verifies that reordering tracks keeps each
+// track's view count with the track and that new tracks get the default (B3).
+func SetTracksPreservesViewsByName(context *util.Context) util.Result {
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/tracks", util.H{"tracks": []string{}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to clear tracks")
+	}
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/tracks", util.H{"tracks": []string{"AI", "Web"}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to set initial tracks")
+	}
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/track-views", util.H{"track_views": []int64{1, 2}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to set track views")
+	}
+
+	// Reorder the tracks. Views must follow the track name, not the position.
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/tracks", util.H{"tracks": []string{"Web", "AI"}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to reorder tracks")
+	}
+	options, raw := getAdminOptions(context)
+	if !slices.Equal(options.Tracks, []string{"Web", "AI"}) {
+		return util.NewResult(false, fmt.Sprintf("tracks should be [Web AI], got %v: %s", options.Tracks, raw))
+	}
+	if !slices.Equal(options.TrackViews, []int64{2, 1}) {
+		return util.NewResult(false, fmt.Sprintf("track views should follow the track names and be [2 1], got %v: %s", options.TrackViews, raw))
+	}
+
+	// A newly added track gets the default view count.
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/tracks", util.H{"tracks": []string{"Web", "AI", "Data"}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to add a track")
+	}
+	options, raw = getAdminOptions(context)
+	if !slices.Equal(options.TrackViews, []int64{2, 1, 3}) {
+		return util.NewResult(false, fmt.Sprintf("new track should default to 3 views, got %v: %s", options.TrackViews, raw))
+	}
+
+	// Leave the shared options clean for any later tests.
+	if !util.IsOk(util.PostRequest(context.Logger, "/admin/tracks", util.H{"tracks": []string{}}, util.AdminAuth())) {
+		return util.NewResult(false, "Failed to clear tracks during cleanup")
+	}
+
+	return util.ResultOk()
+}
+
 // --- Helpers ---
 
 // getAdminOptions fetches and parses /admin/options.

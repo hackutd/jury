@@ -316,16 +316,20 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 	// Also filter out all track projects that have been seen >2 times OR is currently being judged by a track judge
 	if options.JudgeTracks && judge.Track != "" {
 		var trackProjects []*models.Project
+		viewCount := DefaultTrackViews
 		trackIndex := slices.Index(options.Tracks, judge.Track)
+		if trackIndex >= 0 && trackIndex < len(options.TrackViews) {
+			viewCount = options.TrackViews[trackIndex]
+		}
 		for _, proj := range projects {
 			if slices.Contains(proj.ChallengeList, judge.Track) {
 				// If currently being judged by the last track judge, do not assign
-				if proj.TrackSeen[judge.Track] == options.TrackViews[trackIndex]-1 && busyProjects[proj.Id] == judge.Track {
+				if proj.TrackSeen[judge.Track] == viewCount-1 && busyProjects[proj.Id] == judge.Track {
 					continue
 				}
 
 				// Otherwise, only add to list if seen < track_view times
-				if proj.TrackSeen[judge.Track] < options.TrackViews[trackIndex] {
+				if proj.TrackSeen[judge.Track] < viewCount {
 					trackProjects = append(trackProjects, proj)
 				}
 			}

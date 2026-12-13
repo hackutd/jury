@@ -139,6 +139,8 @@ func RunTests(context *util.Context) int {
 				{Name: "Reassign Project Numbers", Fn: ReassignProjectNumbers},
 				{Name: "Set Tracks Resizes Track Views", Fn: SetTracksResizesTrackViews},
 				{Name: "Set Track Views Validates Length", Fn: SetTrackViewsValidatesLength},
+				{Name: "Reassign Groups Spreads Judges", Fn: ReassignedGroupsAreBalanced},
+				{Name: "Set Tracks Preserves Views By Name", Fn: SetTracksPreservesViewsByName},
 			},
 		},
 		{
