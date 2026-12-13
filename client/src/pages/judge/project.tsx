@@ -68,7 +68,7 @@ const Project = () => {
     return (
         <>
             <Helmet>
-                <title>{`${project.name} | Judging | Jury`}</title>
+                <title>{`[${project.location}] ${project.name} | Judging | Jury`}</title>
             </Helmet>
             <JuryHeader withLogout />
             <Container noCenter={true} className="px-2">

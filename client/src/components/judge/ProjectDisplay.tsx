@@ -46,7 +46,7 @@ const ProjectDisplay = (props: ProjectDisplayProps) => {
     return (
         <div className={twMerge('px-2', props.className)}>
             <Helmet>
-                <title>{`${project.name} | Live Judging | Jury`}</title>
+                <title>{`[${project.location}] ${project.name} | Judging | Jury`}</title>
             </Helmet>
             <h1 className="text-3xl mb-0 font-bold">
                 <a href={project.url} target="_blank" rel="noopener noreferrer">

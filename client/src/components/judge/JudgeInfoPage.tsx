@@ -19,7 +19,7 @@ const JudgeInfoPage = (props: JudgeInfoPageProps) => {
     return (
         <>
             <Helmet>
-                <title>{`${props.title} | Live Judging | Jury`}</title>
+                <title>Judging | Jury</title>
             </Helmet>
             <JuryHeader withLogout />
             <Container className="px-2 justify-start">

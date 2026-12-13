@@ -7,7 +7,7 @@ const Hidden = () => {
     return (
         <>
             <Helmet>
-                <title>Account Disabled | Judging | Jury</title>
+                <title>Judging | Jury</title>
             </Helmet>
             <JuryHeader withLogout />
             <Container className="px-2 justify-start">

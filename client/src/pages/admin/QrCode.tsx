@@ -104,7 +104,7 @@ const QrCode = () => {
     return (
         <>
             <Helmet>
-                <title>{`${track ? `${track} Judging QR Code` : 'Judging QR Code'} | Admin | Jury`}</title>
+                <title>Judging QR Code | Admin | Jury</title>
             </Helmet>
             <JuryHeader withBack withLogout isAdmin backLocation="/admin/add-judges" />
             <div className="flex items-center flex-col mt-4">
