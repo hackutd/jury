@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import JuryHeader from '../../components/JuryHeader';
 import Loading from '../../components/Loading';
 import { errorAlert } from '../../util';
@@ -26,6 +27,9 @@ const AdminLog = () => {
 
     return (
         <>
+            <Helmet>
+                <title>Audit Log | Admin | Jury</title>
+            </Helmet>
             <JuryHeader isAdmin withLogout withBack />
             <div className="ml-4 mt-4">
                 <h1 className="text-2xl text-primary">Audit Log</h1>

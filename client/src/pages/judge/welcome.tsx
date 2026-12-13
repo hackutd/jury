@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Helmet } from 'react-helmet';
 import { useNavigate } from 'react-router-dom';
 import Container from '../../components/Container';
 import JuryHeader from '../../components/JuryHeader';
@@ -65,6 +66,9 @@ const JudgeWelcome = () => {
 
     return (
         <>
+            <Helmet>
+                <title>Welcome | Judging | Jury</title>
+            </Helmet>
             <JuryHeader withLogout />
             <Container noCenter className="mx-7">
                 <h1 className="text-2xl my-2">Hello, {judge.name}!</h1>
