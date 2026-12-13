@@ -102,7 +102,7 @@ func RunTests(context *util.Context) int {
 			},
 		},
 		{
-			Name:  "Judging Correctness (PR G)",
+			Name:  "Judging Correctness",
 			Setup: JudgingTestSetup,
 			Tests: []Test{
 				{Name: "Busy Skip Does Not Starve Judge", Fn: BusySkipDoesNotStarveJudge},
