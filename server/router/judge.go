@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -375,6 +376,13 @@ func DeleteJudge(ctx *gin.Context) {
 		return
 	}
 
+	// Reload comparisons after commit so the deleted judge no longer
+	// contributes to the matrix
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
+		return
+	}
+
 	// Send OK
 	state.Logger.AdminLogf("Deleted judge %s", judgeId)
 	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
@@ -538,9 +546,12 @@ func JudgeSkip(ctx *gin.Context) {
 	}
 
 	var skippedId string
+	projectMissing := false
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		projectMissing = false
+
 		// Re-read judge inside transaction to avoid stale state
 		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
 		if err != nil {
@@ -553,6 +564,21 @@ func JudgeSkip(ctx *gin.Context) {
 			return errJudgeNoCurrentProject
 		}
 		skippedId = freshJudge.Current.Hex()
+
+		// The project may have been deleted while the judge was viewing it.
+		// Clear the dangling reference and report it cleanly after commit.
+		project, err := database.FindProject(state.Db, sc, freshJudge.Current)
+		if err != nil {
+			return fmt.Errorf("error finding current project: %w", err)
+		}
+		if project == nil {
+			err = database.ClearJudgeCurrent(state.Db, sc, freshJudge.Id)
+			if err != nil {
+				return fmt.Errorf("error clearing deleted current project: %w", err)
+			}
+			projectMissing = true
+			return nil
+		}
 
 		// Check if judging is paused
 		options, err := database.GetOptions(state.Db, sc)
@@ -572,6 +598,11 @@ func JudgeSkip(ctx *gin.Context) {
 			return
 		}
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if projectMissing {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "project no longer exists"})
 		return
 	}
 
@@ -712,6 +743,13 @@ func JudgeFinish(ctx *gin.Context) {
 	// the judge had assigned; empty means the request was a no-op
 	// (already finished by a concurrent request).
 	var finishedProjId string
+	var finishedProjectId primitive.ObjectID
+	// prevSeen is the judge's seen list before this project, used to update
+	// the comparisons matrix after the transaction commits.
+	var prevSeen []models.JudgedProject
+	// projectMissing is set when the assigned project was deleted, so the
+	// handler can return a clean 409 instead of panicking.
+	projectMissing := false
 	// deliberationActive lets us distinguish a 400 (operator-disabled
 	// scoring) from a 500 (database failure) when we surface the error
 	// after the transaction.
@@ -721,6 +759,9 @@ func JudgeFinish(ctx *gin.Context) {
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Reset outputs in case the callback is retried.
 		finishedProjId = ""
+		finishedProjectId = primitive.NilObjectID
+		prevSeen = nil
+		projectMissing = false
 		deliberationActive = false
 
 		options, err := database.GetOptions(state.Db, sc)
@@ -752,7 +793,19 @@ func JudgeFinish(ctx *gin.Context) {
 		if err != nil {
 			return fmt.Errorf("error finding project in database: %w", err)
 		}
+		if project == nil {
+			// The project was deleted while the judge was viewing it. Clear
+			// the dangling reference so the judge can get a new project.
+			err = database.ClearJudgeCurrent(state.Db, sc, freshJudge.Id)
+			if err != nil {
+				return fmt.Errorf("error clearing deleted current project: %w", err)
+			}
+			projectMissing = true
+			return nil
+		}
 
+		prevSeen = append([]models.JudgedProject(nil), freshJudge.SeenProjects...)
+		finishedProjectId = project.Id
 		judgedProject := models.JudgeProjectFromProject(project, scoreReq.Notes, scoreReq.Starred)
 
 		if options.MultiGroup && options.SwitchingMode == "auto" {
@@ -781,6 +834,18 @@ func JudgeFinish(ctx *gin.Context) {
 			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		}
 		return
+	}
+
+	if projectMissing {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "project no longer exists"})
+		return
+	}
+
+	// The transaction has committed, so it is safe to update the in-memory
+	// comparisons matrix. Doing this inside the callback would count retries
+	// twice.
+	if finishedProjectId != primitive.NilObjectID {
+		state.Comps.UpdateProjectComparisonCount(prevSeen, finishedProjectId)
 	}
 
 	starred := ""
@@ -813,10 +878,12 @@ func JudgeRank(ctx *gin.Context) {
 		return
 	}
 
-	oldRanks := util.RankingToString(judge.Rankings)
+	oldRanks := ""
 
 	// Wrap in transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		oldRanks = ""
+
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
@@ -826,12 +893,42 @@ func JudgeRank(ctx *gin.Context) {
 			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
+		// Re-read the judge inside the transaction so the validation and the
+		// stored ranking are based on committed state.
+		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
+		if err != nil {
+			return fmt.Errorf("error finding judge in database: %w", err)
+		}
+		if freshJudge == nil {
+			return errors.New("judge not found in database")
+		}
+
+		// The ranking must be a duplicate-free subset of the projects the
+		// judge has actually seen. Anything else would inflate Copeland scores.
+		seen := make(map[primitive.ObjectID]bool, len(freshJudge.SeenProjects))
+		for _, p := range freshJudge.SeenProjects {
+			seen[p.ProjectId] = true
+		}
+		rankingSet := make(map[primitive.ObjectID]bool, len(rankReq.Ranking))
+		for _, id := range rankReq.Ranking {
+			if rankingSet[id] {
+				return httpError(http.StatusBadRequest, "ranking contains duplicate projects")
+			}
+			if !seen[id] {
+				return httpError(http.StatusBadRequest, "ranking contains a project the judge has not seen")
+			}
+			rankingSet[id] = true
+		}
+
+		// Capture the old ranking before overwriting it
+		oldRanks = util.RankingToString(freshJudge.Rankings)
+
 		// Calculate updated rankings
-		judge.Rankings = rankReq.Ranking
-		agg := judging.AggregateRanking(judge)
+		freshJudge.Rankings = rankReq.Ranking
+		agg := judging.AggregateRanking(freshJudge)
 
 		// Update the judge's ranking
-		err = database.UpdateJudgeRanking(state.Db, sc, judge.Id, judge.Rankings, agg)
+		err = database.UpdateJudgeRanking(state.Db, sc, freshJudge.Id, freshJudge.Rankings, agg)
 		if err != nil {
 			return fmt.Errorf("error updating judge ranking in database: %w", err)
 		}
@@ -919,6 +1016,9 @@ type UpdateNotesRequest struct {
 	Notes string `json:"notes"`
 }
 
+// maxNotesLength caps a judge's personal notes for one project.
+const maxNotesLength = 2000
+
 // PUT /judge/notes/:id - Update the notes of a judge
 func JudgeUpdateNotes(ctx *gin.Context) {
 	// Get the state from the context
@@ -942,21 +1042,34 @@ func JudgeUpdateNotes(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading request body: " + err.Error()})
 		return
 	}
-
-	// If the project isn't in the judge's seen projects, return an error
-	index := util.FindSeenProjectIndex(judge, projectId)
-	if index == -1 {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge hasn't seen project or project is invalid"})
+	if len(notesReq.Notes) > maxNotesLength {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("notes must be at most %d characters", maxNotesLength)})
 		return
 	}
 
-	// Update that specific index of the seen projects array
-	judge.SeenProjects[index].Notes = notesReq.Notes
+	// Update only this project's notes, so a concurrent finish cannot be
+	// overwritten by a full seen_projects write.
+	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting options: %w", err)
+		}
+		if options.Deliberation {
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
+		}
 
-	// Update the judge's object for the project
-	err = database.UpdateJudgeSeenProjects(state.Db, ctx, judge)
+		matched, err := database.UpdateJudgeNotesByProject(state.Db, sc, judge.Id, projectId, notesReq.Notes)
+		if err != nil {
+			return fmt.Errorf("error updating judge notes in database: %w", err)
+		}
+		if !matched {
+			return httpError(http.StatusBadRequest, "judge hasn't seen project or project is invalid")
+		}
+
+		return nil
+	})
 	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge score in database: " + err.Error()})
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 

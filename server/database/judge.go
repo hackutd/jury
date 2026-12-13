@@ -250,17 +250,22 @@ func UpdateJudgeRanking(db *mongo.Database, ctx context.Context, id primitive.Ob
 	return err
 }
 
-// UpdateJudgeSeenProjects updates the seen projects of a judge
-func UpdateJudgeSeenProjects(db *mongo.Database, ctx context.Context, judge *models.Judge) error {
-	_, err := db.Collection("judges").UpdateOne(ctx, gin.H{"_id": judge.Id}, gin.H{"$set": gin.H{"seen_projects": judge.SeenProjects}})
-	return err
-}
-
-// UpdateJudgeNotes updates the notes of a single seen project for a judge
-func UpdateJudgeNotes(db *mongo.Database, ctx context.Context, judgeId *primitive.ObjectID, projIndex int, notes string) error {
-	notesKey := "seen_projects." + strconv.Itoa(projIndex) + ".notes"
-	_, err := db.Collection("judges").UpdateOne(ctx, gin.H{"_id": judgeId}, gin.H{"$set": gin.H{notesKey: notes}})
-	return err
+// UpdateJudgeNotesByProject updates the notes of a single seen project for a
+// judge without rewriting the whole seen_projects array. It returns false when
+// the judge has not seen the project.
+func UpdateJudgeNotesByProject(db *mongo.Database, ctx context.Context, judgeId primitive.ObjectID, projectId primitive.ObjectID, notes string) (bool, error) {
+	res, err := db.Collection("judges").UpdateOne(
+		ctx,
+		gin.H{"_id": judgeId, "seen_projects.project_id": projectId},
+		gin.H{"$set": gin.H{"seen_projects.$[elem].notes": notes}},
+		options.Update().SetArrayFilters(options.ArrayFilters{
+			Filters: []any{gin.H{"elem.project_id": projectId}},
+		}),
+	)
+	if err != nil {
+		return false, err
+	}
+	return res.MatchedCount > 0, nil
 }
 
 // UpdateJudgeStars updates the star value of a single seen project for a judge
@@ -269,6 +274,16 @@ func UpdateJudgeStars(db *mongo.Database, ctx context.Context, judgeId primitive
 	_, err := db.Collection("judges").UpdateOne(ctx, gin.H{"_id": judgeId}, gin.H{"$set": gin.H{starredKey: starred}})
 	return err
 
+}
+
+// ClearJudgeCurrent clears the judge's current project and records activity.
+func ClearJudgeCurrent(db *mongo.Database, ctx context.Context, judgeId primitive.ObjectID) error {
+	_, err := db.Collection("judges").UpdateOne(
+		ctx,
+		gin.H{"_id": judgeId},
+		gin.H{"$set": gin.H{"current": nil, "last_activity": util.Now()}},
+	)
+	return err
 }
 
 // Reset list of projects that judge skipped due to busy
@@ -347,8 +362,11 @@ func GetNextNJudgeGroups(db *mongo.Database, ctx context.Context, n int, reset b
 	// Get the current number of judges in each group
 	var groupCounts map[int64]int64
 	if reset {
-		// Simply set all group counts to 0
+		// Start every group at zero so a reassign spreads judges evenly
 		groupCounts = make(map[int64]int64, options.NumGroups)
+		for i := int64(0); i < options.NumGroups; i++ {
+			groupCounts[i] = 0
+		}
 	} else {
 		groupCounts = make(map[int64]int64)
 		cursor, err := db.Collection("judges").Aggregate(ctx, []gin.H{
@@ -394,7 +412,7 @@ func GetNextNJudgeGroups(db *mongo.Database, ctx context.Context, n int, reset b
 			}
 		}
 		groupList[i] = minGroup
-		groupCounts[minGroup] -= 1
+		groupCounts[minGroup] += 1
 	}
 
 	return groupList, nil

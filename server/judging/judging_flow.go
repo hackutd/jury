@@ -2,6 +2,7 @@ package judging
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"server/database"
@@ -11,7 +12,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
+
+// ErrProjectNotFound is returned when a judge's current project no longer
+// exists in the database (for example, because an admin deleted it).
+var ErrProjectNotFound = errors.New("project no longer exists")
+
+// DefaultTrackViews is used when a judge's track or its configured view count
+// is missing, so a renamed or removed track cannot panic /judge/next.
+const DefaultTrackViews = int64(3)
+
+// absentHideThreshold is the number of times a project may be marked absent
+// before it is automatically hidden.
+const absentHideThreshold = int64(3)
 
 func SkipCurrentProject(db *mongo.Database, judge *models.Judge, comps *Comparisons, reason string, getNew bool) error {
 	return database.WithTransaction(db, func(sc mongo.SessionContext) error {
@@ -27,6 +41,9 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	skippedProject, err := database.FindProject(db, ctx, judge.Current)
 	if err != nil {
 		return fmt.Errorf("error finding skipped project in database: %w", err)
+	}
+	if skippedProject == nil {
+		return ErrProjectNotFound
 	}
 
 	// Create a new skip object
@@ -59,10 +76,12 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 		return err
 	}
 
-	// Hide the project if it has been skipped for absent more than 3 times
-	err = HideAbsentProject(db, ctx, skippedProject)
-	if err != nil {
-		return fmt.Errorf("error hiding absent project: %w", err)
+	// Hide the project if it has been skipped for absent 3 times
+	if reason == "absent" {
+		err = HideAbsentProject(db, ctx, skippedProject)
+		if err != nil {
+			return fmt.Errorf("error hiding absent project: %w", err)
+		}
 	}
 
 	// Don't get a new project if we're not supposed to
@@ -84,23 +103,39 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	return database.UpdateAfterPicked(db, ctx, project, judge)
 }
 
-// HideAbsentProject hides a project if it has been absent more than 3 times.
+// HideAbsentProject records an absent skip and hides a project if it has been
+// absent 3 times. The count is incremented atomically so two concurrent absent
+// skips cannot both read a value below the threshold and miss the hide.
 func HideAbsentProject(db *mongo.Database, ctx context.Context, project *models.Project) error {
 	projectId := &project.Id
 
-	// Get absent count
-	absent, err := database.GetProjectAbsentCount(db, ctx, projectId)
+	// Atomically increment the absent count and get the updated document
+	var updated models.Project
+	err := db.Collection("projects").FindOneAndUpdate(
+		ctx,
+		gin.H{"_id": projectId},
+		gin.H{"$inc": gin.H{"absent_count": 1}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&updated)
 	if err != nil {
-		return fmt.Errorf("Error getting absent count: %w", err)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return fmt.Errorf("error incrementing absent count: %w", ErrProjectNotFound)
+		}
+		return fmt.Errorf("error incrementing absent count: %w", err)
 	}
 
-	// If no more than 3 absences, don't do anything
-	if absent < 3 {
+	// Already hidden by another request
+	if !updated.Active {
 		return nil
 	}
 
-	// Hide the project
-	err = database.SetProjectActive(db, ctx, projectId, false)
+	// If fewer than 3 absences, don't do anything
+	if updated.AbsentCount < absentHideThreshold {
+		return nil
+	}
+
+	// Hide the project and reset the counter so unhiding starts fresh
+	err = database.SetProjectHiddenAfterAbsence(db, ctx, projectId)
 	if err != nil {
 		return fmt.Errorf("Error hiding project: %w", err)
 	}
@@ -149,11 +184,13 @@ func MoveJudgeGroup(db *mongo.Database, ctx context.Context, judge *models.Judge
 // PickNextProject - Picks the next project for the judge to judge.
 // To do this:
 //  1. Get all available projects
-//  2. If judging a track, simply pick the next project in order
-//  3. If any project is prioritized and on the list, return that
-//  4. Shuffle projects
-//  5. If any projects seen less than min views (set in admin side), only select from that list
-//  6. Otherwise, pick the project with the minimum number of comparisons with every other project
+//  2. If there are no projects, clear busy flags and retry once
+//  3. If judging a track, simply pick the next project in order
+//  4. If any project is prioritized and on the list, return that
+//  5. Narrow to the projects with the fewest views
+//  6. If those projects have been seen fewer than min views, return one of them
+//  7. Otherwise, pick the project with the minimum number of comparisons with
+//     every other project the judge has seen
 func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judge, comps *Comparisons) (*models.Project, error) {
 	// Get items
 	items, err := FindAvailableItems(db, ctx, judge)
@@ -161,7 +198,27 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 		return nil, err
 	}
 
-	// If there are no items, return nil
+	// If there are no items, the judge may have marked every remaining project
+	// as busy. Busy flags are cleared on finish, which cannot happen while
+	// nothing is assigned, so clear them and retry once.
+	if len(items) == 0 {
+		hasBusy, err := judgeHasBusyFlags(db, ctx, judge)
+		if err != nil {
+			return nil, err
+		}
+		if hasBusy {
+			err = database.ResetBusyProjectListForJudge(db, ctx, judge)
+			if err != nil {
+				return nil, fmt.Errorf("error resetting busy project list: %w", err)
+			}
+			items, err = FindAvailableItems(db, ctx, judge)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// If there are still no items, return nil
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -182,7 +239,8 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 		return GetNextFreeProject(judge.LastLocation, items)
 	}
 
-	// Get prioritized projects
+	// Get prioritized projects. Priorities are checked before the minimum-views
+	// filter so an admin-prioritized project can override it.
 	prioritizedProjects, err := database.GetPrioritizedProjects(db, ctx)
 	if err != nil {
 		return nil, err
@@ -190,32 +248,52 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 
 	// If any prioritized projects are in the list, return the first one
 	for _, proj := range prioritizedProjects {
-		if slices.ContainsFunc(items, func(p *models.Project) bool {
-			return p.Id == proj.Id
-		}) {
-			return proj, nil
+		for _, item := range items {
+			if item.Id == proj.Id {
+				return item, nil
+			}
 		}
 	}
 
-	// Shuffle items
+	// Narrow to the projects with the fewest views
+	minSeen := items[0].Seen
+	for _, proj := range items[1:] {
+		if proj.Seen < minSeen {
+			minSeen = proj.Seen
+		}
+	}
+	minViewItems := make([]*models.Project, 0, len(items))
+	for _, proj := range items {
+		if proj.Seen == minSeen {
+			minViewItems = append(minViewItems, proj)
+		}
+	}
+	items = minViewItems
+
+	// Shuffle items so ties are broken randomly
 	for i := range items {
 		j := rand.Intn(i + 1)
 		items[i], items[j] = items[j], items[i]
 	}
 
-	// Stable sort by the number of views
-	slices.SortStableFunc(items, func(a, b *models.Project) int {
-		return int(a.Seen - b.Seen)
-	})
-
-	// If any items have not been seen minViews times, return that
-	// This will be a random item due to shuffling + stable sort
-	if items[0].Seen < options.MinViews {
+	// If any items have not been seen minViews times, return one of them
+	if minSeen < options.MinViews {
 		return items[0], nil
 	}
 
 	// Otherwise, pick the project that has been compared to other projects the least
 	return comps.FindLeastCompared(items, judge.SeenProjects), nil
+}
+
+// judgeHasBusyFlags reports whether a judge currently has any busy flags.
+func judgeHasBusyFlags(db *mongo.Database, ctx context.Context, judge *models.Judge) (bool, error) {
+	flags, err := database.FindFlagsByJudge(db, ctx, judge)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(flags, func(flag *models.Flag) bool {
+		return flag.Reason == "busy"
+	}), nil
 }
 
 // FindAvailableItems - List of projects to pick from for the judge.
@@ -226,9 +304,8 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 //  4. Filter out all projects that is not in the judge's track (if tracks are enabled and the user has a track)
 //  5. If tracks are enabled, filter out all track projects that have been seen >track_views[track] times
 //  6. Filter out projects that are currently being judged (if no projects remain after filter, ignore step)
-//  7. If judging a track, return at this point (ignore last 2 conditions)
+//  7. If judging a track, return at this point (ignore last conditions)
 //  8. Filter out projects not in the judge's group (if no projects remain after filter, try subsequent groups until a project is found OR all projects have been judged)
-//  9. Filter out all projects that have less than the minimum number of views (if no projects remain after filter, ignore step)
 func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.Judge) ([]*models.Project, error) {
 	// Get the list of all active projects
 	projects, err := database.FindActiveProjects(db, ctx)
@@ -284,16 +361,20 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 	// Also filter out all track projects that have been seen >2 times OR is currently being judged by a track judge
 	if options.JudgeTracks && judge.Track != "" {
 		var trackProjects []*models.Project
+		viewCount := DefaultTrackViews
 		trackIndex := slices.Index(options.Tracks, judge.Track)
+		if trackIndex >= 0 && trackIndex < len(options.TrackViews) {
+			viewCount = options.TrackViews[trackIndex]
+		}
 		for _, proj := range projects {
 			if slices.Contains(proj.ChallengeList, judge.Track) {
 				// If currently being judged by the last track judge, do not assign
-				if proj.TrackSeen[judge.Track] == options.TrackViews[trackIndex]-1 && busyProjects[proj.Id] == judge.Track {
+				if proj.TrackSeen[judge.Track] == viewCount-1 && busyProjects[proj.Id] == judge.Track {
 					continue
 				}
 
 				// Otherwise, only add to list if seen < track_view times
-				if proj.TrackSeen[judge.Track] < options.TrackViews[trackIndex] {
+				if proj.TrackSeen[judge.Track] < viewCount {
 					trackProjects = append(trackProjects, proj)
 				}
 			}
@@ -351,25 +432,6 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 				break
 			}
 		}
-	}
-
-	// Get the minimum number of views of the remaining projects
-	minSeen := projects[0].Seen
-	for _, proj := range projects {
-		if proj.Seen < minSeen {
-			minSeen = proj.Seen
-		}
-	}
-
-	// Filter out projects that have more than the minimum number of views
-	var minViewProjects []*models.Project
-	for _, proj := range projects {
-		if proj.Seen == minSeen {
-			minViewProjects = append(minViewProjects, proj)
-		}
-	}
-	if len(minViewProjects) > 0 {
-		projects = minViewProjects
 	}
 
 	return projects, nil

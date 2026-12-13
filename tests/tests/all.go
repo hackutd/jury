@@ -102,6 +102,20 @@ func RunTests(context *util.Context) int {
 			},
 		},
 		{
+			Name:  "Judging Correctness",
+			Setup: JudgingTestSetup,
+			Tests: []Test{
+				{Name: "Busy Skip Does Not Starve Judge", Fn: BusySkipDoesNotStarveJudge},
+				{Name: "Prioritized Project Overrides Min Views", Fn: PrioritizedProjectOverridesMinViews},
+				{Name: "Rank Rejects Invalid Projects", Fn: RankRejectsInvalidProjects},
+				{Name: "Notes Update Targets One Project", Fn: NotesUpdateTargetsOnlyThatProject},
+				{Name: "Third Absence Hides Project", Fn: ThirdAbsenceHidesProject},
+				{Name: "Delete Current Project Recovers Judge", Fn: DeleteCurrentProjectRecoversJudge},
+				{Name: "Finish Deleted Project Returns Conflict", Fn: FinishDeletedProjectReturnsConflict},
+				{Name: "Removed Track Does Not Break Judge Next", Fn: RemovedTrackDoesNotBreakJudgeNext},
+			},
+		},
+		{
 			Name: "Clock & Admin Settings",
 			Tests: []Test{
 				{Name: "Clock Pause And Unpause", Fn: ClockPauseUnpause},
@@ -139,6 +153,8 @@ func RunTests(context *util.Context) int {
 				{Name: "Reassign Project Numbers", Fn: ReassignProjectNumbers},
 				{Name: "Set Tracks Resizes Track Views", Fn: SetTracksResizesTrackViews},
 				{Name: "Set Track Views Validates Length", Fn: SetTrackViewsValidatesLength},
+				{Name: "Reassign Groups Spreads Judges", Fn: ReassignedGroupsAreBalanced},
+				{Name: "Set Tracks Preserves Views By Name", Fn: SetTracksPreservesViewsByName},
 			},
 		},
 		{

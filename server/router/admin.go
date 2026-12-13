@@ -1,11 +1,13 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"server/config"
 	"server/database"
 	"server/funcs"
+	"server/judging"
 	"server/models"
 	"server/util"
 
@@ -277,6 +279,14 @@ func ResetDatabase(ctx *gin.Context) {
 	// Check for errors
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error resetting database: " + err.Error()})
+		return
+	}
+
+	// Reload comparisons after the reset so deleted projects/judges (and
+	// cleared seen lists) no longer affect the matrix
+	err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps)
+	if err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 
@@ -825,24 +835,28 @@ func SetTracks(ctx *gin.Context) {
 		return
 	}
 
-	// Make sure track views are equal length. If not, cut or add
-	diff := len(*req.Tracks) - len(options.TrackViews)
-	changeViews := true
-	if diff > 0 { // More tracks = add to views
-		for range diff {
-			options.TrackViews = append(options.TrackViews, 3) // Default track views = 3
+	// Preserve each track's view count by name so reordering tracks does not
+	// move a view count to a different track. New tracks default to 3 views.
+	oldViews := make(map[string]int64, len(options.Tracks))
+	for i, track := range options.Tracks {
+		view := judging.DefaultTrackViews
+		if i < len(options.TrackViews) {
+			view = options.TrackViews[i]
 		}
-	} else if diff < 0 { // Less tracks = remove from views
-		options.TrackViews = options.TrackViews[:len(options.TrackViews)+diff]
-	} else {
-		changeViews = false
+		oldViews[track] = view
+	}
+
+	newViews := make([]int64, len(*req.Tracks))
+	for i, track := range *req.Tracks {
+		if view, ok := oldViews[track]; ok {
+			newViews[i] = view
+		} else {
+			newViews[i] = judging.DefaultTrackViews // Default track views = 3
+		}
 	}
 
 	// Update options
-	update := models.OptionalOptions{Tracks: req.Tracks}
-	if changeViews {
-		update.TrackViews = &options.TrackViews
-	}
+	update := models.OptionalOptions{Tracks: req.Tracks, TrackViews: &newViews}
 	err = database.UpdateOptions(state.Db, ctx, &update)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating tracks: " + err.Error()})
