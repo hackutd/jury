@@ -184,11 +184,13 @@ func MoveJudgeGroup(db *mongo.Database, ctx context.Context, judge *models.Judge
 // PickNextProject - Picks the next project for the judge to judge.
 // To do this:
 //  1. Get all available projects
-//  2. If judging a track, simply pick the next project in order
-//  3. If any project is prioritized and on the list, return that
-//  4. Shuffle projects
-//  5. If any projects seen less than min views (set in admin side), only select from that list
-//  6. Otherwise, pick the project with the minimum number of comparisons with every other project
+//  2. If there are no projects, clear busy flags and retry once
+//  3. If judging a track, simply pick the next project in order
+//  4. If any project is prioritized and on the list, return that
+//  5. Narrow to the projects with the fewest views
+//  6. If those projects have been seen fewer than min views, return one of them
+//  7. Otherwise, pick the project with the minimum number of comparisons with
+//     every other project the judge has seen
 func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judge, comps *Comparisons) (*models.Project, error) {
 	// Get items
 	items, err := FindAvailableItems(db, ctx, judge)
@@ -196,7 +198,27 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 		return nil, err
 	}
 
-	// If there are no items, return nil
+	// If there are no items, the judge may have marked every remaining project
+	// as busy. Busy flags are cleared on finish, which cannot happen while
+	// nothing is assigned, so clear them and retry once.
+	if len(items) == 0 {
+		hasBusy, err := judgeHasBusyFlags(db, ctx, judge)
+		if err != nil {
+			return nil, err
+		}
+		if hasBusy {
+			err = database.ResetBusyProjectListForJudge(db, ctx, judge)
+			if err != nil {
+				return nil, fmt.Errorf("error resetting busy project list: %w", err)
+			}
+			items, err = FindAvailableItems(db, ctx, judge)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// If there are still no items, return nil
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -251,6 +273,17 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 
 	// Otherwise, pick the project that has been compared to other projects the least
 	return comps.FindLeastCompared(items, judge.SeenProjects), nil
+}
+
+// judgeHasBusyFlags reports whether a judge currently has any busy flags.
+func judgeHasBusyFlags(db *mongo.Database, ctx context.Context, judge *models.Judge) (bool, error) {
+	flags, err := database.FindFlagsByJudge(db, ctx, judge)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(flags, func(flag *models.Flag) bool {
+		return flag.Reason == "busy"
+	}), nil
 }
 
 // FindAvailableItems - List of projects to pick from for the judge.
