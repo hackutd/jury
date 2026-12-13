@@ -95,7 +95,7 @@ const JudgesTable = () => {
                 sortFunc = (a, b) => a.current.localeCompare(b.current) * asc;
                 break;
         }
-        setJudges(filteredJudges.toSorted(sortFunc));
+        setJudges([...filteredJudges].sort(sortFunc));
     };
 
     return (

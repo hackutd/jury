@@ -136,7 +136,7 @@ const ProjectsTable = () => {
                 sortFunc = (a, b) => (a.last_activity - b.last_activity) * asc;
                 break;
         }
-        setProjects(filteredProjects.toSorted(sortFunc));
+        setProjects([...filteredProjects].sort(sortFunc));
     };
 
     return (

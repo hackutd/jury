@@ -75,7 +75,7 @@ func FillTemplate(name string, baseUrl string, code string, appName string) ([]b
 		return nil, err
 	}
 
-	t.Execute(&body, struct {
+	err = t.Execute(&body, struct {
 		Name      string
 		BaseUrl   string
 		CodeLeft  string
@@ -90,6 +90,9 @@ func FillTemplate(name string, baseUrl string, code string, appName string) ([]b
 		Code:      code,
 		AppName:   appName,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	return body.Bytes(), nil
 }

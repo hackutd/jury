@@ -317,9 +317,9 @@ func CreateJudgeRankingCSV(judges []*models.Judge) []byte {
 		}
 
 		// Create a list of all unranked projects (filter using ranked projects)
-		unranked := make([]int64, 0, len(judge.SeenProjects)-len(judge.Rankings))
+		unranked := make([]int64, 0, len(judge.SeenProjects))
 		for _, proj := range judge.SeenProjects {
-			if util.ContainsFunc(ranked, func(table int64) bool { return table == proj.Location }) {
+			if !util.ContainsFunc(ranked, func(table int64) bool { return table == proj.Location }) {
 				unranked = append(unranked, proj.Location)
 			}
 		}

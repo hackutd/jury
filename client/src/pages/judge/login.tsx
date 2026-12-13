@@ -40,7 +40,7 @@ const JudgeLogin = () => {
                 return;
             }
             if (res.data?.ok !== 1) {
-                cookies.remove('token');
+                cookies.remove('token', { path: '/' });
                 return;
             }
 
