@@ -42,6 +42,9 @@ func SkipCurrentProjectWithTx(db *mongo.Database, ctx context.Context, judge *mo
 	if err != nil {
 		return fmt.Errorf("error finding skipped project in database: %w", err)
 	}
+	if skippedProject == nil {
+		return ErrProjectNotFound
+	}
 
 	// Create a new skip object
 	skip, err := models.NewFlag(skippedProject, judge, reason)

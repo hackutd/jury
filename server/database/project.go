@@ -251,6 +251,26 @@ func SetProjectHiddenAfterAbsence(db *mongo.Database, ctx context.Context, id *p
 	return err
 }
 
+// ClearDeletedProjectFromJudges clears a deleted project from every judge's
+// current project and flag list, so a judge cannot get stuck on it.
+func ClearDeletedProjectFromJudges(db *mongo.Database, ctx context.Context, projectId *primitive.ObjectID) error {
+	_, err := db.Collection("judges").UpdateMany(
+		ctx,
+		gin.H{"current": projectId},
+		gin.H{"$set": gin.H{"current": nil, "last_activity": util.Now()}},
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Collection("judges").UpdateMany(
+		ctx,
+		gin.H{"flagged": projectId},
+		gin.H{"$pull": gin.H{"flagged": projectId}},
+	)
+	return err
+}
+
 // SetProjectsActive sets the active field of a project (hide or unhide project)
 func SetProjectsActive(db *mongo.Database, ctx context.Context, ids []primitive.ObjectID, active bool) error {
 	_, err := db.Collection("projects").UpdateMany(ctx, gin.H{"_id": gin.H{"$in": ids}}, gin.H{"$set": gin.H{"active": active}})

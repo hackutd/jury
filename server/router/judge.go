@@ -546,9 +546,12 @@ func JudgeSkip(ctx *gin.Context) {
 	}
 
 	var skippedId string
+	projectMissing := false
 
 	// Run remaining actions in a transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		projectMissing = false
+
 		// Re-read judge inside transaction to avoid stale state
 		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
 		if err != nil {
@@ -561,6 +564,21 @@ func JudgeSkip(ctx *gin.Context) {
 			return errJudgeNoCurrentProject
 		}
 		skippedId = freshJudge.Current.Hex()
+
+		// The project may have been deleted while the judge was viewing it.
+		// Clear the dangling reference and report it cleanly after commit.
+		project, err := database.FindProject(state.Db, sc, freshJudge.Current)
+		if err != nil {
+			return fmt.Errorf("error finding current project: %w", err)
+		}
+		if project == nil {
+			err = database.ClearJudgeCurrent(state.Db, sc, freshJudge.Id)
+			if err != nil {
+				return fmt.Errorf("error clearing deleted current project: %w", err)
+			}
+			projectMissing = true
+			return nil
+		}
 
 		// Check if judging is paused
 		options, err := database.GetOptions(state.Db, sc)
@@ -580,6 +598,11 @@ func JudgeSkip(ctx *gin.Context) {
 			return
 		}
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if projectMissing {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "project no longer exists"})
 		return
 	}
 
@@ -720,6 +743,13 @@ func JudgeFinish(ctx *gin.Context) {
 	// the judge had assigned; empty means the request was a no-op
 	// (already finished by a concurrent request).
 	var finishedProjId string
+	var finishedProjectId primitive.ObjectID
+	// prevSeen is the judge's seen list before this project, used to update
+	// the comparisons matrix after the transaction commits.
+	var prevSeen []models.JudgedProject
+	// projectMissing is set when the assigned project was deleted, so the
+	// handler can return a clean 409 instead of panicking.
+	projectMissing := false
 	// deliberationActive lets us distinguish a 400 (operator-disabled
 	// scoring) from a 500 (database failure) when we surface the error
 	// after the transaction.
@@ -729,6 +759,9 @@ func JudgeFinish(ctx *gin.Context) {
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Reset outputs in case the callback is retried.
 		finishedProjId = ""
+		finishedProjectId = primitive.NilObjectID
+		prevSeen = nil
+		projectMissing = false
 		deliberationActive = false
 
 		options, err := database.GetOptions(state.Db, sc)
@@ -760,7 +793,19 @@ func JudgeFinish(ctx *gin.Context) {
 		if err != nil {
 			return fmt.Errorf("error finding project in database: %w", err)
 		}
+		if project == nil {
+			// The project was deleted while the judge was viewing it. Clear
+			// the dangling reference so the judge can get a new project.
+			err = database.ClearJudgeCurrent(state.Db, sc, freshJudge.Id)
+			if err != nil {
+				return fmt.Errorf("error clearing deleted current project: %w", err)
+			}
+			projectMissing = true
+			return nil
+		}
 
+		prevSeen = append([]models.JudgedProject(nil), freshJudge.SeenProjects...)
+		finishedProjectId = project.Id
 		judgedProject := models.JudgeProjectFromProject(project, scoreReq.Notes, scoreReq.Starred)
 
 		if options.MultiGroup && options.SwitchingMode == "auto" {
@@ -789,6 +834,18 @@ func JudgeFinish(ctx *gin.Context) {
 			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		}
 		return
+	}
+
+	if projectMissing {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "project no longer exists"})
+		return
+	}
+
+	// The transaction has committed, so it is safe to update the in-memory
+	// comparisons matrix. Doing this inside the callback would count retries
+	// twice.
+	if finishedProjectId != primitive.NilObjectID {
+		state.Comps.UpdateProjectComparisonCount(prevSeen, finishedProjectId)
 	}
 
 	starred := ""

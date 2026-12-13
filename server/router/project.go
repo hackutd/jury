@@ -367,6 +367,12 @@ func DeleteProject(ctx *gin.Context) {
 			return fmt.Errorf("error deleting instances of project from judges' seen project: %w", err)
 		}
 
+		// Clear the project from any judge currently viewing or flagging it
+		err = database.ClearDeletedProjectFromJudges(state.Db, sc, &projectObjectId)
+		if err != nil {
+			return fmt.Errorf("error clearing deleted project from judges: %w", err)
+		}
+
 		// Delete all flags for this project
 		err = database.DeleteFlagsCascade(state.Db, sc, &projectObjectId, nil)
 		if err != nil {

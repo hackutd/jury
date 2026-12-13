@@ -271,6 +271,16 @@ func UpdateJudgeStars(db *mongo.Database, ctx context.Context, judgeId primitive
 
 }
 
+// ClearJudgeCurrent clears the judge's current project and records activity.
+func ClearJudgeCurrent(db *mongo.Database, ctx context.Context, judgeId primitive.ObjectID) error {
+	_, err := db.Collection("judges").UpdateOne(
+		ctx,
+		gin.H{"_id": judgeId},
+		gin.H{"$set": gin.H{"current": nil, "last_activity": util.Now()}},
+	)
+	return err
+}
+
 // Reset list of projects that judge skipped due to busy
 func ResetBusyProjectListForJudge(db *mongo.Database, ctx context.Context, judge *models.Judge) error {
 	_, err := db.Collection("flags").DeleteMany(ctx, gin.H{
