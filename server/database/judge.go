@@ -250,17 +250,22 @@ func UpdateJudgeRanking(db *mongo.Database, ctx context.Context, id primitive.Ob
 	return err
 }
 
-// UpdateJudgeSeenProjects updates the seen projects of a judge
-func UpdateJudgeSeenProjects(db *mongo.Database, ctx context.Context, judge *models.Judge) error {
-	_, err := db.Collection("judges").UpdateOne(ctx, gin.H{"_id": judge.Id}, gin.H{"$set": gin.H{"seen_projects": judge.SeenProjects}})
-	return err
-}
-
-// UpdateJudgeNotes updates the notes of a single seen project for a judge
-func UpdateJudgeNotes(db *mongo.Database, ctx context.Context, judgeId *primitive.ObjectID, projIndex int, notes string) error {
-	notesKey := "seen_projects." + strconv.Itoa(projIndex) + ".notes"
-	_, err := db.Collection("judges").UpdateOne(ctx, gin.H{"_id": judgeId}, gin.H{"$set": gin.H{notesKey: notes}})
-	return err
+// UpdateJudgeNotesByProject updates the notes of a single seen project for a
+// judge without rewriting the whole seen_projects array. It returns false when
+// the judge has not seen the project.
+func UpdateJudgeNotesByProject(db *mongo.Database, ctx context.Context, judgeId primitive.ObjectID, projectId primitive.ObjectID, notes string) (bool, error) {
+	res, err := db.Collection("judges").UpdateOne(
+		ctx,
+		gin.H{"_id": judgeId, "seen_projects.project_id": projectId},
+		gin.H{"$set": gin.H{"seen_projects.$[elem].notes": notes}},
+		options.Update().SetArrayFilters(options.ArrayFilters{
+			Filters: []any{gin.H{"elem.project_id": projectId}},
+		}),
+	)
+	if err != nil {
+		return false, err
+	}
+	return res.MatchedCount > 0, nil
 }
 
 // UpdateJudgeStars updates the star value of a single seen project for a judge

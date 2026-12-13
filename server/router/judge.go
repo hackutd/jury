@@ -1016,6 +1016,9 @@ type UpdateNotesRequest struct {
 	Notes string `json:"notes"`
 }
 
+// maxNotesLength caps a judge's personal notes for one project.
+const maxNotesLength = 2000
+
 // PUT /judge/notes/:id - Update the notes of a judge
 func JudgeUpdateNotes(ctx *gin.Context) {
 	// Get the state from the context
@@ -1039,21 +1042,34 @@ func JudgeUpdateNotes(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading request body: " + err.Error()})
 		return
 	}
-
-	// If the project isn't in the judge's seen projects, return an error
-	index := util.FindSeenProjectIndex(judge, projectId)
-	if index == -1 {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "judge hasn't seen project or project is invalid"})
+	if len(notesReq.Notes) > maxNotesLength {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("notes must be at most %d characters", maxNotesLength)})
 		return
 	}
 
-	// Update that specific index of the seen projects array
-	judge.SeenProjects[index].Notes = notesReq.Notes
+	// Update only this project's notes, so a concurrent finish cannot be
+	// overwritten by a full seen_projects write.
+	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting options: %w", err)
+		}
+		if options.Deliberation {
+			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
+		}
 
-	// Update the judge's object for the project
-	err = database.UpdateJudgeSeenProjects(state.Db, ctx, judge)
+		matched, err := database.UpdateJudgeNotesByProject(state.Db, sc, judge.Id, projectId, notesReq.Notes)
+		if err != nil {
+			return fmt.Errorf("error updating judge notes in database: %w", err)
+		}
+		if !matched {
+			return httpError(http.StatusBadRequest, "judge hasn't seen project or project is invalid")
+		}
+
+		return nil
+	})
 	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error updating judge score in database: " + err.Error()})
+		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
