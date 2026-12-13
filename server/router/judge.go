@@ -878,10 +878,12 @@ func JudgeRank(ctx *gin.Context) {
 		return
 	}
 
-	oldRanks := util.RankingToString(judge.Rankings)
+	oldRanks := ""
 
 	// Wrap in transaction
 	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		oldRanks = ""
+
 		// Get the options and return error if deliberations
 		options, err := database.GetOptions(state.Db, sc)
 		if err != nil {
@@ -891,12 +893,42 @@ func JudgeRank(ctx *gin.Context) {
 			return httpError(http.StatusBadRequest, "cannot score due to deliberation mode being enabled")
 		}
 
+		// Re-read the judge inside the transaction so the validation and the
+		// stored ranking are based on committed state.
+		freshJudge, err := database.FindJudge(state.Db, sc, judge.Id)
+		if err != nil {
+			return fmt.Errorf("error finding judge in database: %w", err)
+		}
+		if freshJudge == nil {
+			return errors.New("judge not found in database")
+		}
+
+		// The ranking must be a duplicate-free subset of the projects the
+		// judge has actually seen. Anything else would inflate Copeland scores.
+		seen := make(map[primitive.ObjectID]bool, len(freshJudge.SeenProjects))
+		for _, p := range freshJudge.SeenProjects {
+			seen[p.ProjectId] = true
+		}
+		rankingSet := make(map[primitive.ObjectID]bool, len(rankReq.Ranking))
+		for _, id := range rankReq.Ranking {
+			if rankingSet[id] {
+				return httpError(http.StatusBadRequest, "ranking contains duplicate projects")
+			}
+			if !seen[id] {
+				return httpError(http.StatusBadRequest, "ranking contains a project the judge has not seen")
+			}
+			rankingSet[id] = true
+		}
+
+		// Capture the old ranking before overwriting it
+		oldRanks = util.RankingToString(freshJudge.Rankings)
+
 		// Calculate updated rankings
-		judge.Rankings = rankReq.Ranking
-		agg := judging.AggregateRanking(judge)
+		freshJudge.Rankings = rankReq.Ranking
+		agg := judging.AggregateRanking(freshJudge)
 
 		// Update the judge's ranking
-		err = database.UpdateJudgeRanking(state.Db, sc, judge.Id, judge.Rankings, agg)
+		err = database.UpdateJudgeRanking(state.Db, sc, freshJudge.Id, freshJudge.Rankings, agg)
 		if err != nil {
 			return fmt.Errorf("error updating judge ranking in database: %w", err)
 		}
