@@ -239,7 +239,8 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 		return GetNextFreeProject(judge.LastLocation, items)
 	}
 
-	// Get prioritized projects
+	// Get prioritized projects. Priorities are checked before the minimum-views
+	// filter so an admin-prioritized project can override it.
 	prioritizedProjects, err := database.GetPrioritizedProjects(db, ctx)
 	if err != nil {
 		return nil, err
@@ -247,27 +248,36 @@ func PickNextProject(db *mongo.Database, ctx context.Context, judge *models.Judg
 
 	// If any prioritized projects are in the list, return the first one
 	for _, proj := range prioritizedProjects {
-		if slices.ContainsFunc(items, func(p *models.Project) bool {
-			return p.Id == proj.Id
-		}) {
-			return proj, nil
+		for _, item := range items {
+			if item.Id == proj.Id {
+				return item, nil
+			}
 		}
 	}
 
-	// Shuffle items
+	// Narrow to the projects with the fewest views
+	minSeen := items[0].Seen
+	for _, proj := range items[1:] {
+		if proj.Seen < minSeen {
+			minSeen = proj.Seen
+		}
+	}
+	minViewItems := make([]*models.Project, 0, len(items))
+	for _, proj := range items {
+		if proj.Seen == minSeen {
+			minViewItems = append(minViewItems, proj)
+		}
+	}
+	items = minViewItems
+
+	// Shuffle items so ties are broken randomly
 	for i := range items {
 		j := rand.Intn(i + 1)
 		items[i], items[j] = items[j], items[i]
 	}
 
-	// Stable sort by the number of views
-	slices.SortStableFunc(items, func(a, b *models.Project) int {
-		return int(a.Seen - b.Seen)
-	})
-
-	// If any items have not been seen minViews times, return that
-	// This will be a random item due to shuffling + stable sort
-	if items[0].Seen < options.MinViews {
+	// If any items have not been seen minViews times, return one of them
+	if minSeen < options.MinViews {
 		return items[0], nil
 	}
 
@@ -294,9 +304,8 @@ func judgeHasBusyFlags(db *mongo.Database, ctx context.Context, judge *models.Ju
 //  4. Filter out all projects that is not in the judge's track (if tracks are enabled and the user has a track)
 //  5. If tracks are enabled, filter out all track projects that have been seen >track_views[track] times
 //  6. Filter out projects that are currently being judged (if no projects remain after filter, ignore step)
-//  7. If judging a track, return at this point (ignore last 2 conditions)
+//  7. If judging a track, return at this point (ignore last conditions)
 //  8. Filter out projects not in the judge's group (if no projects remain after filter, try subsequent groups until a project is found OR all projects have been judged)
-//  9. Filter out all projects that have less than the minimum number of views (if no projects remain after filter, ignore step)
 func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.Judge) ([]*models.Project, error) {
 	// Get the list of all active projects
 	projects, err := database.FindActiveProjects(db, ctx)
@@ -423,25 +432,6 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 				break
 			}
 		}
-	}
-
-	// Get the minimum number of views of the remaining projects
-	minSeen := projects[0].Seen
-	for _, proj := range projects {
-		if proj.Seen < minSeen {
-			minSeen = proj.Seen
-		}
-	}
-
-	// Filter out projects that have more than the minimum number of views
-	var minViewProjects []*models.Project
-	for _, proj := range projects {
-		if proj.Seen == minSeen {
-			minViewProjects = append(minViewProjects, proj)
-		}
-	}
-	if len(minViewProjects) > 0 {
-		projects = minViewProjects
 	}
 
 	return projects, nil
