@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -372,6 +373,13 @@ func DeleteJudge(ctx *gin.Context) {
 	})
 	if err != nil {
 		respondWithError(ctx, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	// Reload comparisons after commit so the deleted judge no longer
+	// contributes to the matrix
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 

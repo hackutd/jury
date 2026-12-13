@@ -41,9 +41,18 @@ func CreateComparisons(projects []*models.Project, judges []*models.Judge) *Comp
 	for _, j := range judges {
 		// Loop through list of judged projects and add each comparison to the matrix
 		for i, ap := range j.SeenProjects {
+			aid, ok := comps.IdNumMap[ap.ProjectId]
+			// The project may have been deleted, so skip unknown IDs
+			// instead of letting them fall through to index 0
+			if !ok {
+				continue
+			}
+
 			for _, bp := range j.SeenProjects[i+1:] {
-				aid := comps.IdNumMap[ap.ProjectId]
-				bid := comps.IdNumMap[bp.ProjectId]
+				bid, ok := comps.IdNumMap[bp.ProjectId]
+				if !ok {
+					continue
+				}
 				comps.Arr[aid][bid]++
 				comps.Arr[bid][aid]++
 			}
@@ -142,9 +151,15 @@ func (c *Comparisons) UpdateProjectComparisonCount(prevSeen []models.JudgedProje
 	defer c.Mutex.Unlock()
 
 	// Increment the indices of the current project + all prev projects
-	newProjId := c.IdNumMap[newProj]
+	newProjId, ok := c.IdNumMap[newProj]
+	if !ok {
+		return
+	}
 	for _, v := range prevSeen {
-		vId := c.IdNumMap[v.ProjectId]
+		vId, ok := c.IdNumMap[v.ProjectId]
+		if !ok {
+			continue
+		}
 		c.Arr[vId][newProjId]++
 		c.Arr[newProjId][vId]++
 	}
@@ -165,9 +180,15 @@ func (c *Comparisons) FindLeastCompared(projects []*models.Project, prevSeen []m
 	// Loop through all potential projects and find the one with the most seen
 	for _, v := range projects {
 		curr := 0
-		vId := c.IdNumMap[v.Id]
+		vId, ok := c.IdNumMap[v.Id]
+		if !ok {
+			continue
+		}
 		for _, p := range prevSeen {
-			pId := c.IdNumMap[p.ProjectId]
+			pId, ok := c.IdNumMap[p.ProjectId]
+			if !ok {
+				continue
+			}
 			curr += c.Arr[vId][pId]
 		}
 		if curr < min {
@@ -179,25 +200,20 @@ func (c *Comparisons) FindLeastCompared(projects []*models.Project, prevSeen []m
 	return minProj
 }
 
-// ReloadComparisons will reload the comparisons from the database
+// ReloadComparisons will reload the comparisons from the database.
+// The new matrix is built before the lock is taken so readers never see a
+// partially swapped matrix.
 func ReloadComparisons(db *mongo.Database, ctx context.Context, comparisons *Comparisons) error {
-	new_comps, err := LoadComparisonsWithTx(db, ctx)
+	newComps, err := LoadComparisonsWithTx(db, ctx)
 	if err != nil {
 		return err
 	}
 
-	// Remove all old comparisons
-	comparisons.Arr = make([][]int, len(new_comps.Arr))
-	comparisons.IdNumMap = make(map[primitive.ObjectID]int)
+	comparisons.Mutex.Lock()
+	defer comparisons.Mutex.Unlock()
 
-	// Add all new comparisons
-	for k, v := range new_comps.IdNumMap {
-		comparisons.IdNumMap[k] = v
-	}
-	for i, v := range new_comps.Arr {
-		comparisons.Arr[i] = make([]int, len(v))
-		copy(comparisons.Arr[i], v)
-	}
+	comparisons.Arr = newComps.Arr
+	comparisons.IdNumMap = newComps.IdNumMap
 
 	return nil
 }

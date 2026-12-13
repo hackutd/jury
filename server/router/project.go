@@ -380,6 +380,13 @@ func DeleteProject(ctx *gin.Context) {
 		return
 	}
 
+	// Update the comparisons matrix and judge rankings after commit
+	err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps)
+	if err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
+		return
+	}
+
 	// Update all judge rankings
 	err = judging.InitAggregateRankings(state.Db)
 	if err != nil {

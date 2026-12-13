@@ -1,11 +1,13 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"server/config"
 	"server/database"
 	"server/funcs"
+	"server/judging"
 	"server/models"
 	"server/util"
 
@@ -277,6 +279,14 @@ func ResetDatabase(ctx *gin.Context) {
 	// Check for errors
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error resetting database: " + err.Error()})
+		return
+	}
+
+	// Reload comparisons after the reset so deleted projects/judges (and
+	// cleared seen lists) no longer affect the matrix
+	err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps)
+	if err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
 		return
 	}
 
