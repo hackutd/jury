@@ -29,7 +29,7 @@ const AdminLogin = () => {
             }
 
             // If invalid, delete the token
-            cookies.remove('admin-pass');
+            cookies.remove('admin-pass', { path: '/' });
         }
 
         checkLoggedIn();

@@ -36,7 +36,7 @@ const FlagsPopup = (props: FlagsPopupProps) => {
         // Filter out busy flags and sort by time
         const filteredFlags = sortedFlags
             .filter((flag) => !flag.reason.includes('busy'))
-            .toSorted((a, b) => b.time - a.time);
+            .sort((a, b) => b.time - a.time);
 
         // If a projectID is provided, only display flags for that project
         if (props.projectID) {
@@ -52,20 +52,20 @@ const FlagsPopup = (props: FlagsPopupProps) => {
             case 0:
                 // Sort by project_name
                 setSortedFlags(
-                    flags.toSorted((a, b) => a.project_name.localeCompare(b.project_name))
+                    [...flags].sort((a, b) => a.project_name.localeCompare(b.project_name))
                 );
                 break;
             case 1:
                 // Sort by judge_name
-                setSortedFlags(flags.toSorted((a, b) => a.judge_name.localeCompare(b.judge_name)));
+                setSortedFlags([...flags].sort((a, b) => a.judge_name.localeCompare(b.judge_name)));
                 break;
             case 2:
                 // Sort by reason
-                setSortedFlags(flags.toSorted((a, b) => a.reason.localeCompare(b.reason)));
+                setSortedFlags([...flags].sort((a, b) => a.reason.localeCompare(b.reason)));
                 break;
             case 3:
                 // Sort by time
-                setSortedFlags(flags.toSorted((a, b) => a.time - b.time));
+                setSortedFlags([...flags].sort((a, b) => a.time - b.time));
                 break;
         }
     }, [sortMethod, flags]);

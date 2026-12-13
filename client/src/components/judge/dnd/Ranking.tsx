@@ -94,8 +94,15 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
             const oldIndex = activeContainer.findIndex((i) => i.id === active.id);
             const newIndex = overContainer.findIndex((i) => i.id === over.id);
             const proj = activeContainer[oldIndex];
-            const newActive = activeContainer.toSpliced(oldIndex, 1);
-            const newOver = overContainer.toSpliced(newIndex, 0, proj);
+            const newActive = [
+                ...activeContainer.slice(0, oldIndex),
+                ...activeContainer.slice(oldIndex + 1),
+            ];
+            const newOver = [
+                ...overContainer.slice(0, newIndex),
+                proj,
+                ...overContainer.slice(newIndex),
+            ];
             if (activeRanked) {
                 setRanked(newActive);
                 setUnranked(newOver);

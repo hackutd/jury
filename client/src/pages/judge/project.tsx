@@ -53,11 +53,12 @@ const Project = () => {
     }, [notes]);
 
     const updateStar = async () => {
-        const res = await putRequest<OkResponse>('/judge/star', 'judge', {
-            project: project?.project_id,
+        const res = await putRequest<OkResponse>(`/judge/star/${project?.project_id}`, 'judge', {
             starred: !starred,
         });
         if (res.status !== 200) {
+            // Revert the optimistic update made by the Star component
+            setStarred(starred);
             errorAlert(res);
         }
     };
