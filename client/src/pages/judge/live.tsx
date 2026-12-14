@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import Container from '../../components/Container';
@@ -47,6 +47,8 @@ const JudgeLive = () => {
     const [notes, setNotes] = useState('');
     const [starred, setStarred] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     const timer = useJudgingTimer(totalJudgingTime);
     const { started, paused, timeUp, display, start, pause, resume, reset } = timer;
@@ -201,14 +203,23 @@ const JudgeLive = () => {
     };
 
     const finishJudging = async () => {
+        if (submittingRef.current) return;
+        submittingRef.current = true;
+        setSubmitting(true);
         const res = await postRequest<OkResponse>('/judge/finish', 'judge', {
             notes,
             starred,
         });
         if (res.status !== 200) {
             errorAlert(res);
+            submittingRef.current = false;
+            setSubmitting(false);
+            navigate('/judge');
+            return;
         }
 
+        submittingRef.current = false;
+        setSubmitting(false);
         navigate('/judge');
     };
 
@@ -280,7 +291,7 @@ const JudgeLive = () => {
                             type="primary"
                             className="py-8 text-4xl md:text-5xl rounded-xl mb-4"
                             full
-                            disabled={loading}
+                            disabled={loading || submitting}
                             onClick={start}
                         >
                             Start Judging
@@ -303,7 +314,7 @@ const JudgeLive = () => {
                         <Button
                             type="error"
                             className="mr-2 py-1 text-xl basis-2/5"
-                            disabled={loading}
+                            disabled={loading || submitting}
                             onClick={() => {
                                 openPopup('flag');
                             }}
@@ -313,7 +324,7 @@ const JudgeLive = () => {
                         <Button
                             type="primary"
                             className="bg-gold mx-2 py-1 text-xl basis-2/5 text-black disabled:bg-backgroundDark disabled:text-lighter hover:bg-goldDark hover:text-black"
-                            disabled={judge === null || loading}
+                            disabled={judge === null || loading || submitting}
                             onClick={() => {
                                 openPopup('skip');
                             }}
@@ -323,7 +334,7 @@ const JudgeLive = () => {
                         <Button
                             type="primary"
                             className="ml-2 py-1 text-xl"
-                            disabled={judge === null || !canFinish || loading}
+                            disabled={judge === null || !canFinish || loading || submitting}
                             onClick={() => {
                                 openPopup('vote');
                             }}
@@ -353,6 +364,7 @@ const JudgeLive = () => {
                     setNotes={setNotes}
                     starred={starred}
                     setStarred={setStarred}
+                    submitting={submitting}
                 />
                 <FlagPopup
                     enabled={flagPopup}

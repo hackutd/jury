@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Button from '../../Button';
 import Popup from '../../Popup';
 import RadioSelect from '../../RadioSelect';
@@ -55,25 +55,35 @@ const skips = [
  */
 const FlagPopup = (props: FlagPopupProps) => {
     const [selected, setSelected] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     if (!props.enabled) return null;
 
     // On submit click, flags project and runs callback
     const handleClick = async () => {
+        if (submittingRef.current) return;
         if (selected === '') {
             alert('Please select an option.');
             return;
         }
 
+        submittingRef.current = true;
+        setSubmitting(true);
         // Flag the current project
         const flagRes = await postRequest<OkResponse>('/judge/skip', 'judge', {
             reason: selected,
         });
         if (flagRes.status !== 200) {
             errorAlert(flagRes);
+            submittingRef.current = false;
+            setSubmitting(false);
             return;
         }
 
+        setSelected('');
+        submittingRef.current = false;
+        setSubmitting(false);
         props.setEnabled(false);
         props.onSubmit();
     };
@@ -93,13 +103,13 @@ const FlagPopup = (props: FlagPopupProps) => {
                 selected={selected}
                 setSelected={setSelected}
             />
-            <Button type="primary" onClick={handleClick} className="mt-4">
-                Submit
+            <Button type="primary" onClick={handleClick} className="mt-4" disabled={submitting}>
+                {submitting ? 'Submitting...' : 'Submit'}
             </Button>
             <div className="hidden text-gold bg-gold/10 border-gold">
                 Dummy div to get the tailwind colors loaded
             </div>
-            <div className='hidden text-error bg-error/10 border-error'>
+            <div className="hidden text-error bg-error/10 border-error">
                 Dummy div 2 to get the tailwind colors loaded
             </div>
         </Popup>
