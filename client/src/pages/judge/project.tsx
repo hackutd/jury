@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet';
 import { useParams } from 'react-router-dom';
 import Container from '../../components/Container';
@@ -15,6 +15,11 @@ const Project = () => {
     const [project, setProject] = useState<null | JudgedProjectWithUrl>(null);
     const [notes, setNotes] = useState('');
     const [starred, setStarred] = useState(false);
+    const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+    const lastSavedNotes = useRef('');
+    const projectRef = useRef<JudgedProjectWithUrl | null>(null);
+    const notesRef = useRef('');
+    notesRef.current = notes;
 
     useEffect(() => {
         async function fetchData() {
@@ -24,34 +29,67 @@ const Project = () => {
                 return;
             }
             const proj = projRes.data as JudgedProjectWithUrl;
+            projectRef.current = proj;
             setProject(proj);
-            setNotes(proj.notes);
+            setNotes(proj.notes ?? '');
+            lastSavedNotes.current = proj.notes ?? '';
             setStarred(proj.starred);
         }
 
         fetchData();
-    }, []);
+    }, [id]);
 
-    const updateNotes = async () => {
-        const url = `/judge/notes/${project?.project_id}`;
-        const res = await putRequest<OkResponse>(url, 'judge', {
-            notes,
+    const updateNotes = useCallback(async (notesToSave: string) => {
+        const proj = projectRef.current;
+        if (!proj) return false;
+        if (notesToSave === lastSavedNotes.current) return true;
+
+        setSaveStatus('saving');
+        const res = await putRequest<OkResponse>(`/judge/notes/${proj.project_id}`, 'judge', {
+            notes: notesToSave,
         });
         if (res.status !== 200) {
-            errorAlert(res);
+            setSaveStatus('error');
+            return false;
         }
-    };
+
+        lastSavedNotes.current = notesToSave;
+        setSaveStatus('saved');
+        return true;
+    }, []);
 
     // Update notes with a delay for typing
     useEffect(() => {
         if (!project) return;
+        if (notes === lastSavedNotes.current) return;
 
-        const delayDebounceFn = setTimeout(updateNotes, 1000);
+        const delayDebounceFn = setTimeout(() => {
+            void updateNotes(notes);
+        }, 1000);
 
         return () => {
             clearTimeout(delayDebounceFn);
         };
-    }, [notes]);
+    }, [notes, project, updateNotes]);
+
+    // Flush unsaved notes when leaving the page or hiding the tab
+    useEffect(() => {
+        const flush = () => {
+            void updateNotes(notesRef.current);
+        };
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') flush();
+        };
+
+        window.addEventListener('beforeunload', flush);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => {
+            window.removeEventListener('beforeunload', flush);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            flush();
+        };
+    }, [updateNotes]);
 
     const updateStar = async () => {
         const res = await putRequest<OkResponse>(`/judge/star/${project?.project_id}`, 'judge', {
@@ -100,8 +138,13 @@ const Project = () => {
                     label="Personal Notes"
                     value={notes}
                     setValue={setNotes}
-                    className="mb-4"
+                    className="mb-1"
                 />
+                <p className="text-xs text-lighter mb-4 min-h-[1rem]">
+                    {saveStatus === 'saving' && 'Saving...'}
+                    {saveStatus === 'saved' && 'Saved'}
+                    {saveStatus === 'error' && 'Could not save notes'}
+                </p>
                 <Paragraph text={project.description} className="text-black" />
             </Container>
         </>
