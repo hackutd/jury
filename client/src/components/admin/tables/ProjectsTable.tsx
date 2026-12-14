@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react';
 import ProjectRow from './ProjectRow';
-import { useAdminStore, useAdminTableStore, useOptionsStore } from '../../../store';
+import { useAdminStore, useAdminTableStore, useFlagsStore, useOptionsStore } from '../../../store';
 import HeaderEntry from './HeaderEntry';
 import { ProjectSortField } from '../../../enums';
-import { getRequest } from '../../../api';
-import { errorAlert } from '../../../util';
 import AdminTable from './AdminTable';
 
 const ProjectsTable = () => {
     const unsortedProjects = useAdminStore((state) => state.projects);
     const fetchProjects = useAdminStore((state) => state.fetchProjects);
-    const [flags, setFlags] = useState<Flag[]>([]);
+    const flags = useFlagsStore((state) => state.flags);
     const [sortState, setSortState] = useState<SortState<ProjectSortField>>({
         field: ProjectSortField.None,
         ascending: true,
@@ -29,7 +27,6 @@ const ProjectsTable = () => {
                     field: ProjectSortField.None,
                     ascending: true,
                 });
-                setProjects(unsortedProjects);
                 return;
             }
 
@@ -52,31 +49,8 @@ const ProjectsTable = () => {
         fetchProjects();
     }, [fetchProjects]);
 
-    // Fetch flags on load
+    // When projects, flags, sort, or track changes, re-sort and keep selections in sync.
     useEffect(() => {
-        async function getFlags() {
-            const res = await getRequest<Flag[]>('/admin/flags', 'admin');
-            if (res.status !== 200) {
-                errorAlert(res);
-            }
-            setFlags(res.data as Flag[]);
-        }
-
-        getFlags();
-    }, []);
-
-    // When projects change, update projects and sort
-    useEffect(() => {
-        setSelected(Array(unsortedProjects.length).fill(false));
-
-        sortAndFilterProjects();
-    }, [sortState, selectedTrack]);
-
-    useEffect(() => {
-        sortAndFilterProjects();
-    }, [unsortedProjects]);
-
-    const sortAndFilterProjects = () => {
         // Filter by track if enabled
         const filteredProjects =
             options.judge_tracks && selectedTrack !== ''
@@ -86,7 +60,7 @@ const ProjectsTable = () => {
                 : unsortedProjects;
 
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        let sortFunc = (_: Project, b: Project) => 0;
+        let sortFunc = (_: Project, __: Project) => 0;
         const asc = sortState.ascending ? 1 : -1;
         switch (sortState.field) {
             case ProjectSortField.Name:
@@ -94,12 +68,12 @@ const ProjectsTable = () => {
                 break;
             case ProjectSortField.Flagged:
                 sortFunc = (a, b) => {
-                    const flagsA = flags
-                        .filter((flag) => !flag.reason.includes('busy'))
-                        .filter((flag) => flag.project_id === a.id).length;
-                    const flagsB = flags
-                        .filter((flag) => !flag.reason.includes('busy'))
-                        .filter((flag) => flag.project_id === b.id).length;
+                    const flagsA = flags.filter(
+                        (flag) => !flag.reason.includes('busy') && flag.project_id === a.id
+                    ).length;
+                    const flagsB = flags.filter(
+                        (flag) => !flag.reason.includes('busy') && flag.project_id === b.id
+                    ).length;
                     return (flagsB - flagsA) * asc;
                 };
                 break;
@@ -136,8 +110,19 @@ const ProjectsTable = () => {
                 sortFunc = (a, b) => (a.last_activity - b.last_activity) * asc;
                 break;
         }
-        setProjects([...filteredProjects].sort(sortFunc));
-    };
+
+        const sortedProjects = sortState.field === ProjectSortField.None
+            ? filteredProjects
+            : [...filteredProjects].sort(sortFunc);
+
+        const { projects: previousProjects, selected: previousSelected } =
+            useAdminTableStore.getState();
+        const selectedById = new Map(
+            previousProjects.map((project, index) => [project.id, previousSelected[index] ?? false])
+        );
+        setProjects(sortedProjects);
+        setSelected(sortedProjects.map((project) => selectedById.get(project.id) ?? false));
+    }, [unsortedProjects, flags, sortState, selectedTrack, options.judge_tracks]);
 
     return (
         <AdminTable>

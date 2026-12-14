@@ -26,7 +26,6 @@ const JudgesTable = () => {
                     field: JudgeSortField.None,
                     ascending: true,
                 });
-                setJudges(unsortedJudges);
                 return;
             }
 
@@ -49,18 +48,8 @@ const JudgesTable = () => {
         fetchJudges();
     }, [fetchJudges]);
 
-    // When judges change, update judges and sort
+    // When judges, sort, or track changes, re-sort and keep selections in sync.
     useEffect(() => {
-        setSelected(Array(unsortedJudges.length).fill(false));
-
-        sortAndFilterJudges();
-    }, [sortState, selectedTrack]);
-
-    useEffect(() => {
-        sortAndFilterJudges();
-    }, [unsortedJudges]);
-
-    const sortAndFilterJudges = () => {
         // Filter by track
         // TODO: lowk this looks like hot garbage
         const filteredJudges = options.judge_tracks
@@ -70,7 +59,7 @@ const JudgesTable = () => {
             : unsortedJudges;
 
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        let sortFunc = (a: Judge, b: Judge) => 0;
+        let sortFunc = (_: Judge, __: Judge) => 0;
         const asc = sortState.ascending ? 1 : -1;
         switch (sortState.field) {
             case JudgeSortField.Name:
@@ -95,8 +84,18 @@ const JudgesTable = () => {
                 sortFunc = (a, b) => a.current.localeCompare(b.current) * asc;
                 break;
         }
-        setJudges([...filteredJudges].sort(sortFunc));
-    };
+
+        const sortedJudges = sortState.field === JudgeSortField.None
+            ? filteredJudges
+            : [...filteredJudges].sort(sortFunc);
+
+        const { judges: previousJudges, selected: previousSelected } = useAdminTableStore.getState();
+        const selectedById = new Map(
+            previousJudges.map((judge, index) => [judge.id, previousSelected[index] ?? false])
+        );
+        setJudges(sortedJudges);
+        setSelected(sortedJudges.map((judge) => selectedById.get(judge.id) ?? false));
+    }, [unsortedJudges, sortState, selectedTrack, options.judge_tracks]);
 
     return (
         <AdminTable>
