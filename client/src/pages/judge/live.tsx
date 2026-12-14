@@ -198,8 +198,10 @@ const JudgeLive = () => {
 
     const actionCallback = async () => {
         setJudge(null);
+        setNotes('');
+        setStarred(false);
         reset();
-        getJudgeData();
+        await getJudgeData();
     };
 
     const finishJudging = async () => {
@@ -214,10 +216,10 @@ const JudgeLive = () => {
             errorAlert(res);
             submittingRef.current = false;
             setSubmitting(false);
-            navigate('/judge');
             return;
         }
 
+        setFinishPopup(false);
         submittingRef.current = false;
         setSubmitting(false);
         navigate('/judge');
