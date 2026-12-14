@@ -5,7 +5,7 @@ import TextArea from '../../TextArea';
 
 interface FinishPopupProps {
     /* Function to modify the popup state variable */
-    setEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+    setEnabled: (enabled: boolean) => void;
 
     /* Judge to vote on */
     judge: Judge;

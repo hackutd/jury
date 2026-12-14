@@ -13,7 +13,7 @@ interface FlagPopupProps {
     isSkip?: boolean;
 
     /* Function to modify the popup state variable */
-    setEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+    setEnabled: (enabled: boolean) => void;
 
     /* Callback function to run when flag submitted */
     onSubmit: () => void;
