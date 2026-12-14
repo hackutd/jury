@@ -122,6 +122,7 @@ func RunTests(context *util.Context) int {
 				{Name: "Clock Reset", Fn: ClockReset},
 				{Name: "Admin Started Reflects Clock", Fn: AdminStartedReflectsClockState},
 				{Name: "Get Options Returns Valid Structure", Fn: GetOptionsReturnsValidStructure},
+				{Name: "Options Default Missing Fields", Fn: OptionsDefaultsForMissingFields},
 				{Name: "Set And Get Judging Timer", Fn: SetAndGetJudgingTimer},
 				{Name: "Set Min Views", Fn: SetMinViews},
 				{Name: "Deliberation Toggle", Fn: DeliberationToggle},

@@ -1,8 +1,14 @@
 package tests
 
 import (
+	stdcontext "context"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"tests/util"
+
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 // --- Clock Tests ---
@@ -83,6 +89,64 @@ func GetOptionsReturnsValidStructure(context *util.Context) util.Result {
 	// Check for a few known fields
 	if util.ExtractString(res, "switching_mode") == "" && !util.IsValue(res, "min_views", util.IntType, 0) {
 		return util.NewResult(false, "GET /admin/options response missing expected fields: "+res)
+	}
+
+	return util.ResultOk()
+}
+
+// OptionsDefaultsForMissingFields verifies that an options document from
+// before a schema change still returns arrays rather than null, and that
+// missing fields fall back to the current defaults.
+func OptionsDefaultsForMissingFields(context *util.Context) util.Result {
+	// Make sure the options document exists before simulating an old one
+	util.GetRequest(context.Logger, "/admin/options", util.AdminAuth())
+
+	_, err := context.Db.Collection("options").UpdateOne(
+		stdcontext.Background(),
+		bson.D{},
+		bson.D{
+			{Key: "$unset", Value: bson.D{
+				{Key: "group_names", Value: ""},
+				{Key: "ignore_tracks", Value: ""},
+				{Key: "group_sizes", Value: ""},
+			}},
+			{Key: "$set", Value: bson.D{
+				{Key: "tracks", Value: nil},
+				{Key: "track_views", Value: nil},
+			}},
+		},
+	)
+	if err != nil {
+		return util.NewResult(false, "Failed to simulate an old options document: "+err.Error())
+	}
+
+	raw := util.GetRequest(context.Logger, "/admin/options", util.AdminAuth())
+	var options adminOptionsResponse
+	if err := json.Unmarshal([]byte(raw), &options); err != nil {
+		return util.NewResult(false, "Could not parse /admin/options response: "+err.Error())
+	}
+
+	for _, field := range []string{"group_names", "ignore_tracks", "group_sizes", "tracks", "track_views"} {
+		if strings.Contains(raw, `"`+field+`":null`) {
+			return util.NewResult(false, fmt.Sprintf("%s should not be null: %s", field, raw))
+		}
+		if !strings.Contains(raw, `"`+field+`":[`) {
+			return util.NewResult(false, fmt.Sprintf("%s should be an array: %s", field, raw))
+		}
+	}
+
+	// Fields missing from the document keep the defaults supplied by NewOptions
+	if !slices.Equal(options.GroupSizes, []int64{30, 30, 30}) {
+		return util.NewResult(false, fmt.Sprintf("group_sizes should fall back to [30 30 30], got %v: %s", options.GroupSizes, raw))
+	}
+	if !slices.Equal(options.GroupNames, []string{"Group 1", "Group 2", "Group 3"}) {
+		return util.NewResult(false, fmt.Sprintf("group_names should fall back to the default names, got %v: %s", options.GroupNames, raw))
+	}
+
+	// An update with no fields set should succeed instead of sending $set: {}
+	emptyRes := util.PostRequest(context.Logger, "/admin/options", util.H{}, util.AdminAuth())
+	if !util.IsOk(emptyRes) {
+		return util.NewResult(false, "Empty options update should succeed: "+emptyRes)
 	}
 
 	return util.ResultOk()
