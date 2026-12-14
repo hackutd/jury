@@ -5,7 +5,7 @@ import TextArea from '../../TextArea';
 
 interface FinishPopupProps {
     /* Function to modify the popup state variable */
-    setEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+    setEnabled: (enabled: boolean) => void;
 
     /* Judge to vote on */
     judge: Judge;
@@ -28,6 +28,9 @@ interface FinishPopupProps {
 
     /* Setter function for notes */
     setNotes: React.Dispatch<React.SetStateAction<string>>;
+
+    /* Whether the submit request is in flight */
+    submitting?: boolean;
 }
 
 /**
@@ -37,6 +40,7 @@ const FinishPopup = (props: FinishPopupProps) => {
     if (!props.enabled) return null;
 
     const done = async () => {
+        if (props.submitting) return;
         await props.callback();
     };
 
@@ -55,10 +59,10 @@ const FinishPopup = (props: FinishPopupProps) => {
                 label="Type any personal comments here"
                 value={props.notes}
                 setValue={props.setNotes}
-                className='mt-1'
+                className="mt-1"
             />
-            <Button type="primary" onClick={done} className="mt-4">
-                Submit
+            <Button type="primary" onClick={done} className="mt-4" disabled={props.submitting}>
+                {props.submitting ? 'Submitting...' : 'Submit'}
             </Button>
         </Popup>
     );

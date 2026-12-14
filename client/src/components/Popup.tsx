@@ -6,7 +6,7 @@ interface PopupProps {
     enabled: boolean;
 
     /* Function to modify the popup state variable */
-    setEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+    setEnabled: (enabled: boolean) => void;
 
     /* React children, corresponds to the body content */
     children?: React.ReactNode;

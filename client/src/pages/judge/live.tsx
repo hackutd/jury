@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { twMerge } from 'tailwind-merge';
 
 import Container from '../../components/Container';
 import JuryHeader from '../../components/JuryHeader';
@@ -11,6 +10,7 @@ import Back from '../../components/Back';
 import JudgeInfoPage from '../../components/judge/JudgeInfoPage';
 import InfoPopup from '../../components/InfoPopup';
 import FlagPopup from '../../components/judge/popups/FlagPopup';
+import JudgingTimer from '../../components/judge/JudgingTimer';
 
 import { getRequest, postRequest } from '../../api';
 import { errorAlert } from '../../util';
@@ -19,6 +19,7 @@ import data from '../../data.json';
 import TextInput from '../../components/TextInput';
 import { Helmet } from 'react-helmet';
 import { useGroupInfoStore } from '../../store';
+import { useJudgingTimer } from '../../hooks/useJudgingTimer';
 
 const infoPages = ['paused', 'hidden', 'no-projects', 'done', 'doneTrack'];
 const infoData = [
@@ -30,6 +31,7 @@ const infoData = [
 ];
 
 const audio = new Audio(alarm);
+audio.loop = true;
 
 const JudgeLive = () => {
     const navigate = useNavigate();
@@ -40,19 +42,16 @@ const JudgeLive = () => {
     const [flagPopup, setFlagPopup] = useState<boolean>(false);
     const [skipPopup, setSkipPopup] = useState<boolean>(false);
     const [infoPage, setInfoPage] = useState<string>('');
-    const [started, setStarted] = useState(false);
     const [totalJudgingTime, setTotalJudgingTime] = useState(0);
-    const [time, setTime] = useState(0);
-    const [timerStart, setTimerStart] = useState(0);
-    const [timerInterval, setTimerInterval] = useState<number | null>(null);
-    const [timerDisplay, setTimerDisplay] = useState('');
-    const [timesUp, setTimesUp] = useState(false);
-    const [stopAudio, setStopAudio] = useState(false);
     const [audioPopupOpen, setAudioPopupOpen] = useState(false);
-    const [paused, setPaused] = useState(false);
     const [notes, setNotes] = useState('');
     const [starred, setStarred] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
+
+    const timer = useJudgingTimer(totalJudgingTime);
+    const { started, paused, timeUp, display, start, pause, resume, reset } = timer;
 
     useEffect(() => {
         async function fetchData() {
@@ -77,6 +76,7 @@ const JudgeLive = () => {
             const readWelcome = readWelcomeRes.data?.ok === 1;
             if (!readWelcome) {
                 navigate('/judge/welcome');
+                return;
             }
 
             setVerified(true);
@@ -120,7 +120,6 @@ const JudgeLive = () => {
         }
         const judgingTime = timerRes.data?.judging_timer as number;
         setTotalJudgingTime(judgingTime);
-        if (judgingTime === 0) setStarted(true);
 
         // Get the judge
         const judgeRes = await getRequest<Judge>('/judge', 'judge');
@@ -155,7 +154,7 @@ const JudgeLive = () => {
 
         // No project has been returned (all projects have been judged)
         if (!newProject.data?.project_id) {
-            setInfoPage(judge?.track === '' ? 'done' : 'doneTrack');
+            setInfoPage(theJudge.track === '' ? 'done' : 'doneTrack');
             return;
         }
 
@@ -173,98 +172,56 @@ const JudgeLive = () => {
         getJudgeData();
     }, [verified]);
 
-    // Timer logic
-    useEffect(() => {
-        if (timerStart === 0 || time === 0 || totalJudgingTime === 0) {
-            return;
-        }
-
-        const interval = setInterval(() => {
-            const elapsed = Date.now() - timerStart;
-            const remaining = time - elapsed;
-
-            if (remaining <= 0) {
-                clearInterval(timerInterval as number);
-                setTimesUp(true);
-                return;
-            }
-
-            const minutes = Math.floor(remaining / 60000);
-            const seconds = Math.floor((remaining % 60000) / 1000);
-            setTimerDisplay(
-                `${minutes < 10 ? '0' : ''}${minutes}:${seconds < 10 ? '0' : ''}${seconds}`
-            );
-        }, 100);
-        setTimerInterval(interval);
-        setStarted(true);
-
-        return () => {
-            if (timerInterval) clearInterval(timerInterval);
-        };
-    }, [timerStart]);
-
     // When time is up, show popup and play sound
     useEffect(() => {
-        if (!timesUp) return;
+        if (!timeUp) return;
 
-        // Show popup
         setAudioPopupOpen(true);
+        audio.currentTime = 0;
+        void audio.play().catch(() => {});
+    }, [timeUp]);
 
-        // Play sound
-        setStopAudio(false);
-        audioLoop();
-    }, [timesUp]);
-
-    // When popup closed, stop audio
+    // Stop audio when the popup is closed
     useEffect(() => {
-        if (!audioPopupOpen) noAudio();
-    }, [audioPopupOpen]);
-
-    // Make timer audio run in a loop
-    const audioLoop = () => {
-        audio.play();
-        audio.addEventListener('ended', () => {
-            audio.currentTime = 0;
-            console.log('Audio is done!');
-            if (stopAudio) return;
-            audioLoop();
-        });
-    };
-
-    // Stop audio
-    const noAudio = () => {
+        if (audioPopupOpen) return;
         audio.pause();
         audio.currentTime = 0;
-        setStopAudio(true);
-    };
+    }, [audioPopupOpen]);
 
-    // Pause the timer
-    const pauseTimer = () => {
-        clearInterval(timerInterval as number);
-
-        // Calculate remaining time
-        const elapsed = Date.now() - timerStart;
-        const remaining = time - elapsed;
-        setTime(remaining);
-
-        setPaused(true);
-    };
+    // Stop audio if the page unmounts while the alarm is playing
+    useEffect(() => {
+        return () => {
+            audio.pause();
+            audio.currentTime = 0;
+        };
+    }, []);
 
     const actionCallback = async () => {
         setJudge(null);
-        resetTimer();
-        getJudgeData();
+        setNotes('');
+        setStarred(false);
+        reset();
+        await getJudgeData();
     };
 
     const finishJudging = async () => {
+        if (submittingRef.current) return;
+        submittingRef.current = true;
+        setSubmitting(true);
         const res = await postRequest<OkResponse>('/judge/finish', 'judge', {
             notes,
             starred,
         });
         if (res.status !== 200) {
             errorAlert(res);
+            submittingRef.current = false;
+            setSubmitting(false);
+            return;
         }
 
+        setFinishPopup(false);
+        submittingRef.current = false;
+        setSubmitting(false);
         navigate('/judge');
     };
 
@@ -294,7 +251,7 @@ const JudgeLive = () => {
     // Open popup when clicked
     const openPopup = (pop: JudgePopupState) => {
         // Pause the timer before opening popup
-        pauseTimer();
+        pause();
 
         // Open specified popup
         switch (pop) {
@@ -313,29 +270,14 @@ const JudgeLive = () => {
         }
     };
 
-    // Reset the judging timer
-    const resetTimer = () => {
-        clearInterval(timerInterval as number);
-        setTime(0);
-        setTimerStart(0);
-        setTimerInterval(null);
-        setTimerDisplay('');
-        setTimesUp(false);
-        setStarted(false);
-        setPaused(false);
+    const closePopup = (setOpen: React.Dispatch<React.SetStateAction<boolean>>) => {
+        setOpen(false);
+        if (started && paused) {
+            resume();
+        }
     };
 
-    // Start the judging timer
-    const startJudging = async () => {
-        // Start the timer client-side
-        const minutes = Math.floor(totalJudgingTime / 60);
-        const seconds = Math.floor(totalJudgingTime % 60);
-        setTime(totalJudgingTime * 1000);
-        setTimerStart(Date.now());
-        setTimerDisplay(
-            `${minutes < 10 ? '0' : ''}${minutes}:${seconds < 10 ? '0' : ''}${seconds}`
-        );
-    };
+    const canFinish = totalJudgingTime === 0 || started;
 
     return (
         <>
@@ -351,35 +293,30 @@ const JudgeLive = () => {
                             type="primary"
                             className="py-8 text-4xl md:text-5xl rounded-xl mb-4"
                             full
-                            disabled={loading}
-                            onClick={startJudging}
+                            disabled={loading || submitting}
+                            onClick={start}
                         >
                             Start Judging
                         </Button>
                     ) : (
-                        <div
-                            className={twMerge(
-                                'py-6 mb-4 text-6xl rounded-xl w-full border-primary border-4 border-solid text-center cursor-pointer ',
-                                timesUp ? 'border-error bg-error/20' : '',
-                                paused ? 'bg-lighter/20' : ''
-                            )}
-                            onClick={() => {
+                        <JudgingTimer
+                            time={display}
+                            paused={paused}
+                            timeUp={timeUp}
+                            onToggle={() => {
                                 if (paused) {
-                                    setTimerStart(Date.now());
-                                    setPaused(false);
+                                    resume();
                                     return;
                                 }
-                                pauseTimer();
+                                pause();
                             }}
-                        >
-                            {timerDisplay}
-                        </div>
+                        />
                     )}
                     <div className="flex items-center">
                         <Button
                             type="error"
                             className="mr-2 py-1 text-xl basis-2/5"
-                            disabled={loading}
+                            disabled={loading || submitting}
                             onClick={() => {
                                 openPopup('flag');
                             }}
@@ -389,7 +326,7 @@ const JudgeLive = () => {
                         <Button
                             type="primary"
                             className="bg-gold mx-2 py-1 text-xl basis-2/5 text-black disabled:bg-backgroundDark disabled:text-lighter hover:bg-goldDark hover:text-black"
-                            disabled={judge === null || loading}
+                            disabled={judge === null || loading || submitting}
                             onClick={() => {
                                 openPopup('skip');
                             }}
@@ -399,7 +336,7 @@ const JudgeLive = () => {
                         <Button
                             type="primary"
                             className="ml-2 py-1 text-xl"
-                            disabled={judge === null || !started || loading}
+                            disabled={judge === null || !canFinish || loading || submitting}
                             onClick={() => {
                                 openPopup('vote');
                             }}
@@ -422,22 +359,23 @@ const JudgeLive = () => {
                 </div>
                 <FinishPopup
                     enabled={finishPopup}
-                    setEnabled={setFinishPopup}
+                    setEnabled={(v) => (v ? setFinishPopup(true) : closePopup(setFinishPopup))}
                     judge={judge}
                     callback={finishJudging}
                     notes={notes}
                     setNotes={setNotes}
                     starred={starred}
                     setStarred={setStarred}
+                    submitting={submitting}
                 />
                 <FlagPopup
                     enabled={flagPopup}
-                    setEnabled={setFlagPopup}
+                    setEnabled={(v) => (v ? setFlagPopup(true) : closePopup(setFlagPopup))}
                     onSubmit={actionCallback}
                 />
                 <FlagPopup
                     enabled={skipPopup}
-                    setEnabled={setSkipPopup}
+                    setEnabled={(v) => (v ? setSkipPopup(true) : closePopup(setSkipPopup))}
                     onSubmit={actionCallback}
                     isSkip
                 />
