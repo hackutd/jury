@@ -19,6 +19,12 @@ func NewRouter(db *mongo.Database, logger *logging.Logger) *gin.Engine {
 	// Create the router
 	router := gin.Default()
 
+	// Fill in any options fields that are missing from older documents
+	err := database.EnsureOptionsDefaults(db)
+	if err != nil {
+		log.Fatalf("error updating options defaults: %s\n", err.Error())
+	}
+
 	// Get the clock state from the database
 	clock := getClockFromDb(db)
 

@@ -122,14 +122,14 @@ const AdminSettings = () => {
         // Set group options
         setMultiGroup(newOptions.multi_group);
         setNumGroups(newOptions.num_groups);
-        setGroupSizes(newOptions.group_sizes.join(', '));
+        setGroupSizes((newOptions.group_sizes ?? []).join(', '));
         setSwitchingMode(newOptions.switching_mode);
         setAutoSwitchProp(newOptions.auto_switch_prop);
         setJudgeTracks(newOptions.judge_tracks);
-        setTracks(newOptions.tracks.join(', '));
-        setTrackViews(newOptions.track_views.join(', '));
-        setGroupNames(newOptions.group_names.join(', '));
-        setIgnoreTracks(newOptions.ignore_tracks.join(', '));
+        setTracks((newOptions.tracks ?? []).join(', '));
+        setTrackViews((newOptions.track_views ?? []).join(', '));
+        setGroupNames((newOptions.group_names ?? []).join(', '));
+        setIgnoreTracks((newOptions.ignore_tracks ?? []).join(', '));
         setBlockReqs(newOptions.block_reqs);
         setMaxReqPerMin(newOptions.max_req_per_min);
 

@@ -5,23 +5,115 @@ import (
 	"server/models"
 
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	mongoOptions "go.mongodb.org/mongo-driver/mongo/options"
 )
 
-// GetOptions gets the options from the database
-func GetOptions(db *mongo.Database, ctx context.Context) (*models.Options, error) {
-	var options models.Options
-	err := db.Collection("options").FindOne(ctx, gin.H{}).Decode(&options)
+// optionsId is a fixed _id for the single options document. Without it, two
+// concurrent first requests could each insert a document, leaving duplicates
+// for every later FindOne/UpdateOne to pick between.
+var optionsId = primitive.ObjectID{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
 
-	// If options does not exist, create it
-	// If options does not exist, create it
+// GetOptions gets the options from the database. Fields missing from older
+// documents keep the defaults from NewOptions, and nil slices/maps are
+// normalized so they encode as arrays/objects instead of null.
+func GetOptions(db *mongo.Database, ctx context.Context) (*models.Options, error) {
+	collection := db.Collection("options")
+
+	options := models.NewOptions()
+	err := collection.FindOne(ctx, gin.H{}).Decode(options)
 	if err == mongo.ErrNoDocuments {
-		options = *models.NewOptions()
-		_, err = db.Collection("options").InsertOne(ctx, options)
-		return &options, err
+		// Use a fixed _id so concurrent first requests upsert the same document
+		options.Id = optionsId
+		_, err = collection.ReplaceOne(
+			ctx,
+			gin.H{"_id": options.Id},
+			options,
+			mongoOptions.Replace().SetUpsert(true),
+		)
+		return options, err
+	}
+	if err != nil {
+		return options, err
 	}
 
-	return &options, err
+	normalizeOptions(options)
+	return options, nil
+}
+
+// normalizeOptions replaces nil slices and maps with empty values so the
+// settings page can call .join on them without crashing.
+func normalizeOptions(options *models.Options) {
+	if options.Tracks == nil {
+		options.Tracks = []string{}
+	}
+	if options.TrackViews == nil {
+		options.TrackViews = []int64{}
+	}
+	if options.GroupSizes == nil {
+		options.GroupSizes = []int64{}
+	}
+	if options.GroupNames == nil {
+		options.GroupNames = []string{}
+	}
+	if options.IgnoreTracks == nil {
+		options.IgnoreTracks = []string{}
+	}
+	if options.TrackQRCodes == nil {
+		options.TrackQRCodes = make(map[string]string)
+	}
+}
+
+// EnsureOptionsDefaults stores defaults for fields that are missing.
+// Does not touch existing values (this will help schema migrations).
+func EnsureOptionsDefaults(db *mongo.Database) error {
+	collection := db.Collection("options")
+	ctx := context.Background()
+
+	var stored bson.M
+	err := collection.FindOne(ctx, gin.H{}).Decode(&stored)
+	if err == mongo.ErrNoDocuments {
+		options := models.NewOptions()
+		options.Id = optionsId
+		_, err = collection.ReplaceOne(
+			ctx,
+			gin.H{"_id": options.Id},
+			options,
+			mongoOptions.Replace().SetUpsert(true),
+		)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+
+	// Marshal the defaults so this stays in sync with NewOptions
+	rawDefaults, err := bson.Marshal(models.NewOptions())
+	if err != nil {
+		return err
+	}
+	var defaultFields bson.M
+	if err := bson.Unmarshal(rawDefaults, &defaultFields); err != nil {
+		return err
+	}
+	delete(defaultFields, "_id")
+
+	update := gin.H{}
+	for field, value := range defaultFields {
+		storedValue, exists := stored[field]
+		if !exists || storedValue == nil {
+			update[field] = value
+		}
+	}
+
+	if len(update) == 0 {
+		return nil
+	}
+
+	_, err = collection.UpdateOne(ctx, gin.H{}, gin.H{"$set": update})
+	return err
 }
 
 // UpdateOptions updates the options in the database
@@ -75,6 +167,11 @@ func UpdateOptions(db *mongo.Database, ctx context.Context, options *models.Opti
 	}
 	if options.BlockReqs != nil {
 		update["block_reqs"] = *options.BlockReqs
+	}
+
+	// An empty $set is invalid on older MongoDB versions
+	if len(update) == 0 {
+		return nil
 	}
 
 	_, err := db.Collection("options").UpdateOne(ctx, gin.H{}, gin.H{"$set": update})
