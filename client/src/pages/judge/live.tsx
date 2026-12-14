@@ -74,6 +74,7 @@ const JudgeLive = () => {
             const readWelcome = readWelcomeRes.data?.ok === 1;
             if (!readWelcome) {
                 navigate('/judge/welcome');
+                return;
             }
 
             setVerified(true);
@@ -151,7 +152,7 @@ const JudgeLive = () => {
 
         // No project has been returned (all projects have been judged)
         if (!newProject.data?.project_id) {
-            setInfoPage(judge?.track === '' ? 'done' : 'doneTrack');
+            setInfoPage(theJudge.track === '' ? 'done' : 'doneTrack');
             return;
         }
 

@@ -47,6 +47,7 @@ const Judge = () => {
             const readWelcome = readWelcomeRes.data?.ok === 1;
             if (!readWelcome) {
                 navigate('/judge/welcome');
+                return;
             }
 
             // Get the name & email of the user from the server
