@@ -59,7 +59,11 @@ func ParseJudgeCSV(content string, hasHeader bool) ([]*models.Judge, error) {
 		}
 
 		// Add judge to slice
-		judges = append(judges, models.NewJudge(record[0], record[1], track, notes, -1))
+		judge, err := models.NewJudge(record[0], record[1], track, notes, -1)
+		if err != nil {
+			return nil, fmt.Errorf("error generating judge code: %w", err)
+		}
+		judges = append(judges, judge)
 	}
 
 	return judges, nil
