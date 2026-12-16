@@ -222,6 +222,16 @@ func SetOptions(ctx *gin.Context) {
 		return
 	}
 
+	// Validate group-related options to avoid invalid runtime state
+	if options.NumGroups != nil && *options.NumGroups < 1 {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid number of groups"})
+		return
+	}
+	if options.GroupSizes != nil && len(*options.GroupSizes) == 0 {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid group sizes"})
+		return
+	}
+
 	// Save the options in the database
 	err = database.UpdateOptions(state.Db, ctx, &options)
 	if err != nil {
