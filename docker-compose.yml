@@ -3,6 +3,7 @@ services:
         container_name: jury-main
         environment:
             - MONGODB_URI=${MONGODB_URI}
+            - MONGODB_DB_NAME=${MONGODB_DB_NAME:-jury}
             - JURY_ADMIN_PASSWORD=${JURY_ADMIN_PASSWORD}
             - EMAIL_HOST=${EMAIL_HOST}
             - EMAIL_PORT=${EMAIL_PORT}

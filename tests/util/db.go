@@ -48,6 +48,6 @@ func InitDb(logger *Logger) *mongo.Database {
 	}
 	logger.LogLn(Info, "Replica set is initialized!")
 
-	// Return the "jury" database
-	return client.Database("jury")
+	dbName := GetOptEnv("MONGODB_DB_NAME", "jury")
+	return client.Database(dbName)
 }

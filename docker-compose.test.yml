@@ -35,6 +35,7 @@ services:
         container_name: jury-dev-backend
         environment:
             - MONGODB_URI=mongodb://admin:admin@mongo:27017/
+            - MONGODB_DB_NAME=${MONGODB_DB_NAME:-jury}
             - JURY_ADMIN_PASSWORD=${JURY_ADMIN_PASSWORD}
             - EMAIL_HOST=${EMAIL_HOST}
             - EMAIL_PORT=${EMAIL_PORT}
@@ -63,6 +64,7 @@ services:
         container_name: jury-testing
         environment:
             - MONGODB_URI=mongodb://admin:admin@mongo:27017/
+            - MONGODB_DB_NAME=${MONGODB_DB_NAME:-jury}
             - LOG_LEVEL=${LOG_LEVEL:-info}
             - TEST_FILTER=${TEST_FILTER:-}
             - ADMIN_PASSWORD=${JURY_ADMIN_PASSWORD}
