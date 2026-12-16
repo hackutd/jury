@@ -31,6 +31,6 @@ func InitDb() *mongo.Database {
 	}
 	fmt.Println("Successfully connected to database!")
 
-	// Return the "jury" database
-	return client.Database("jury")
+	dbName := config.GetOptEnv("MONGODB_DB_NAME", "jury")
+	return client.Database(dbName)
 }

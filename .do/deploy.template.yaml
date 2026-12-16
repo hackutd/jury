@@ -13,6 +13,9 @@ spec:
       scope: RUN_AND_BUILD_TIME
     - key: MONGODB_URI
       scope: RUN_AND_BUILD_TIME
+    - key: MONGODB_DB_NAME
+      scope: RUN_AND_BUILD_TIME
+      value: jury
     - key: EMAIL_HOST
       scope: RUN_AND_BUILD_TIME
     - key: EMAIL_PORT

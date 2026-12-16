@@ -4,28 +4,23 @@ sidebar_position: 3
 
 # Environmental Variables
 
-This page will go over the specifics of the environmental variables you need to define when deploying locally.
+This page lists the backend/runtime environment variables used by Jury.
 
-```
-JURY_NAME=
-JURY_ADMIN_PASSWORD=
+| Variable | Required | Default | Purpose |
+|---|---|---:|---|
+| `JURY_ADMIN_PASSWORD` | Yes | - | Password for admin login / admin API auth. |
+| `MONGODB_URI` | Yes | - | MongoDB connection string. |
+| `MONGODB_DB_NAME` | No | `jury` | MongoDB database name (allows multiple Jury instances on one cluster). |
+| `JURY_NAME` / `VITE_JURY_NAME` | No* | `Jury` | Display name used in emails/UI. Docker Compose maps `JURY_NAME` to `VITE_JURY_NAME`; set `VITE_JURY_NAME` for non-Docker/server-only runs. |
+| `PORT` | No | `8080` (or compose-mapped) | Backend listen port. |
+| `EMAIL_FROM` | Yes | - | Sender email address. |
+| `EMAIL_FROM_NAME` | SMTP alt / SendGrid group | `Jury` | Sender display name (required for the SendGrid config group; also used by SMTP sender name fallback). |
+| `EMAIL_HOST` | SMTP group | - | SMTP host (use together with SMTP username/password). |
+| `EMAIL_PORT` | SMTP group | `587` | SMTP port. |
+| `EMAIL_USERNAME` | SMTP group | - | SMTP username. |
+| `EMAIL_PASSWORD` | SMTP group | - | SMTP password. |
+| `SENDGRID_API_KEY` | SendGrid group | - | SendGrid API key (alternative to SMTP group). |
 
-MONGODB_URI=
+Email configuration must include either the SMTP group (`EMAIL_HOST`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`) or the SendGrid group (`SENDGRID_API_KEY`, `EMAIL_FROM_NAME`).
 
-EMAIL_HOST=
-EMAIL_PORT=
-EMAIL_FROM=
-EMAIL_FROM_NAME=
-EMAIL_PASSWORD=
-SENDGRID_API_KEY=
-
-PORT=
-```
-
-The `JURY_NAME` and `JURY_ADMIN_PASSWORD` are simply the name of the app and the admin password that you are using for local development. For development, the values here don't matter that much, but you should remember your admin password to log in (I personally use the classic `admin` password).
-
-If you are using MongoDB Atlas, you should fill in the `MONGODB_URI` field using the [instructions on the MongoDB Atlas starter guide](https://www.mongodb.com/docs/atlas/getting-started/). This is the recommended way to run the application locally. If you are instead running MongoDB locally, you will need to define the `MONGODB_USER` and `MONGODB_PASS` fields -- see the [contributing page](/docs/contributing#with-docker--local-database) for more details.
-
-For all email fields, refer to the information in the ["Deploying for your Hackathon"](/docs/usage/deploy#email-hosting) page.
-
-Finally, the definition of the `PORT` variable is optional -- specify this if you wish to connect to your app on a different port.
+For deployment-specific guidance, see [Deploying for your Hackathon](/docs/usage/deploy#email-hosting). For local Docker Mongo setup, see [Contributing](/docs/contributing#with-docker--local-database).
