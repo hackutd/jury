@@ -21,6 +21,10 @@ This page lists the backend/runtime environment variables used by Jury.
 | `EMAIL_PASSWORD` | SMTP group | - | SMTP password. |
 | `SENDGRID_API_KEY` | SendGrid group | - | SendGrid API key (alternative to SMTP group). |
 
-Email configuration must include either the SMTP group (`EMAIL_HOST`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`) or the SendGrid group (`SENDGRID_API_KEY`, `EMAIL_FROM_NAME`).
+The `JURY_NAME` and `JURY_ADMIN_PASSWORD` values are used for local development/admin access. For development, the values don't matter much, but you should remember your admin password to log in.
 
-For deployment-specific guidance, see [Deploying for your Hackathon](/docs/usage/deploy#email-hosting). For local Docker Mongo setup, see [Contributing](/docs/contributing#with-docker--local-database).
+If you are using MongoDB Atlas, fill in `MONGODB_URI` using the [MongoDB Atlas getting started guide](https://www.mongodb.com/docs/atlas/getting-started/). This is the recommended way to run the application locally. If you are instead running MongoDB locally with the provided Docker Mongo setup, define `MONGODB_USER` and `MONGODB_PASS` (and keep `MONGODB_DB_NAME` aligned if you changed it) -- see the [contributing page](/docs/contributing#with-docker--local-database) for details.
+
+Email configuration must include either the SMTP group (`EMAIL_HOST`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`) or the SendGrid group (`SENDGRID_API_KEY`, `EMAIL_FROM_NAME`). For email provider setup details, see [Deploying for your Hackathon](/docs/usage/deploy#email-hosting).
+
+Finally, `PORT` is optional -- specify it if you want to run/connect on a different port.
