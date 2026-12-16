@@ -220,7 +220,9 @@ func UpdateNumGroups(db *mongo.Database, numGroups int64) error {
 		}
 
 		// Reassign group numbers to all projects
-		ReassignAllGroupNums(db, sc, options)
+		if err = ReassignAllGroupNums(db, sc, options); err != nil {
+			return err
+		}
 
 		// Update options
 		return UpdateOptions(db, sc, &models.OptionalOptions{NumGroups: &numGroups, GroupSizes: &options.GroupSizes})
@@ -251,7 +253,9 @@ func UpdateGroupSizes(db *mongo.Database, groupSizes []int64) error {
 
 		// Reassign group numbers to all projects
 		options.GroupSizes = groupSizes
-		ReassignAllGroupNums(db, sc, options)
+		if err = ReassignAllGroupNums(db, sc, options); err != nil {
+			return err
+		}
 
 		// Update options
 		return UpdateOptions(db, sc, &models.OptionalOptions{GroupSizes: &groupSizes})

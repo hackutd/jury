@@ -385,15 +385,13 @@ func GetMaxTableNum(db *mongo.Database, ctx context.Context) (int64, error) {
 }
 
 func ReassignAllGroupNums(db *mongo.Database, ctx context.Context, op *models.Options) error {
-	// If multi-group is not enabled, set all projects to group 0
-	if !op.MultiGroup {
-		return nil
-	}
-
 	// Get all projects
 	projects, err := FindAllProjects(db, ctx)
 	if err != nil {
 		return err
+	}
+	if len(projects) == 0 {
+		return nil
 	}
 
 	// Create bulk write
@@ -401,7 +399,10 @@ func ReassignAllGroupNums(db *mongo.Database, ctx context.Context, op *models.Op
 
 	// Reassign group numbers to all projects
 	for _, project := range projects {
-		group := util.GroupFromTable(op, project.Location)
+		group := int64(0)
+		if op.MultiGroup {
+			group = util.GroupFromTable(op, project.Location)
+		}
 		models = append(models, mongo.NewUpdateOneModel().SetFilter(gin.H{"_id": project.Id}).SetUpdate(gin.H{"$set": gin.H{"group": group}}))
 	}
 
