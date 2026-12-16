@@ -19,7 +19,7 @@ const ChallengeBlock = () => {
         fetchData();
     }, []);
 
-    if (!challenges) return;
+    if (challenges.length === 0) return null;
 
     return (
         <div className="border-2 border-primary bg-primary/10 rounded-md p-2 my-2">
