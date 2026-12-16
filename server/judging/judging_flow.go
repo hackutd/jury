@@ -433,6 +433,10 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 
 			// If no projects exist, move to the next group
 			judge.Group = (judge.Group + 1) % options.NumGroups
+			judge.GroupSeen = 0
+			if err := database.SetJudgeGroup(db, ctx, &judge.Id, judge.Group); err != nil {
+				return nil, fmt.Errorf("error updating judge group: %w", err)
+			}
 			attempts++
 
 			// If we've tried all groups, break

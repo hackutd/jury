@@ -416,17 +416,18 @@ func DeleteProject(ctx *gin.Context) {
 		return
 	}
 
-	// Update the comparisons matrix and judge rankings after commit
-	err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
+	// Update the comparisons matrix and judge rankings after commit.
+	// The delete itself already committed; log maintenance failures instead of
+	// returning 500 for a successful deletion.
+	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+		state.Logger.AdminLogf("Deleted project %s but failed to reload comparisons: %v", id, err)
+		ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warning": "project deleted, but comparisons reload failed"})
 		return
 	}
 
-	// Update all judge rankings
-	err = judging.InitAggregateRankings(state.Db)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error re-calculating aggregate rankings for all judges: " + err.Error()})
+	if err = judging.InitAggregateRankings(state.Db); err != nil {
+		state.Logger.AdminLogf("Deleted project %s but failed to re-calculate aggregate rankings: %v", id, err)
+		ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warning": "project deleted, but ranking recalculation failed"})
 		return
 	}
 

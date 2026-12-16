@@ -821,7 +821,12 @@ func JudgeFinish(ctx *gin.Context) {
 			}
 		}
 
-		err = database.UpdateAfterSeen(state.Db, sc, freshJudge, judgedProject)
+		// Recompute aggregate ranking so scores stay current after each finish.
+		updated := *freshJudge
+		updated.SeenProjects = append(append([]models.JudgedProject(nil), freshJudge.SeenProjects...), *judgedProject)
+		rankingsAgg := judging.AggregateRanking(&updated)
+
+		err = database.UpdateAfterSeen(state.Db, sc, freshJudge, judgedProject, rankingsAgg)
 		if err != nil {
 			return err
 		}

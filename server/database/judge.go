@@ -204,8 +204,14 @@ func DeleteJudgeById(db *mongo.Database, ctx context.Context, id primitive.Objec
 }
 
 // UpdateAfterSeen updates the judge's seen projects and increments the seen count.
+// If rankingsAgg is provided, it is stored so scores don't go stale until the next rank.
 // This should be run in a transaction.
-func UpdateAfterSeen(db *mongo.Database, ctx context.Context, judge *models.Judge, seenProject *models.JudgedProject) error {
+func UpdateAfterSeen(db *mongo.Database, ctx context.Context, judge *models.Judge, seenProject *models.JudgedProject, rankingsAgg []models.AggRanking) error {
+	set := gin.H{"current": nil, "group": judge.Group, "group_seen": judge.GroupSeen, "last_activity": util.Now()}
+	if rankingsAgg != nil {
+		set["rankings_agg"] = rankingsAgg
+	}
+
 	// Update the judge's seen projects
 	_, err := db.Collection("judges").UpdateOne(
 		ctx,
@@ -213,7 +219,7 @@ func UpdateAfterSeen(db *mongo.Database, ctx context.Context, judge *models.Judg
 		gin.H{
 			"$push": gin.H{"seen_projects": seenProject},
 			"$inc":  gin.H{"seen": 1},
-			"$set":  gin.H{"current": nil, "group": judge.Group, "group_seen": judge.GroupSeen, "last_activity": util.Now()},
+			"$set":  set,
 		},
 	)
 	if err != nil {
@@ -324,6 +330,11 @@ func ResetBusyProjectListForJudge(db *mongo.Database, ctx context.Context, judge
 	return nil
 }
 
+type groupCountResult struct {
+	ID    int64 `bson:"_id"`
+	Count int64 `bson:"count"`
+}
+
 // GetMinJudgeGroup returns the group with the fewest judges
 func GetMinJudgeGroup(db *mongo.Database, ctx context.Context) (int64, error) {
 	pipe := []gin.H{{"$match": gin.H{
@@ -341,12 +352,14 @@ func GetMinJudgeGroup(db *mongo.Database, ctx context.Context) (int64, error) {
 
 	groupCounts := make(map[int64]int64)
 	for cursor.Next(ctx) {
-		var result map[string]any
-		err := cursor.Decode(&result)
-		if err != nil {
+		var result groupCountResult
+		if err := cursor.Decode(&result); err != nil {
 			return -1, err
 		}
-		groupCounts[result["_id"].(int64)] = int64(result["count"].(int32))
+		groupCounts[result.ID] = result.Count
+	}
+	if err := cursor.Err(); err != nil {
+		return -1, err
 	}
 
 	// Sort by count in ascending order
@@ -356,6 +369,9 @@ func GetMinJudgeGroup(db *mongo.Database, ctx context.Context) (int64, error) {
 	options, err := GetOptions(db, ctx)
 	if err != nil {
 		return -1, err
+	}
+	if options.NumGroups <= 0 {
+		return 0, nil
 	}
 
 	// Find all groups that aren't in minGroups
@@ -369,6 +385,9 @@ func GetMinJudgeGroup(db *mongo.Database, ctx context.Context) (int64, error) {
 
 	// If there are no groups that aren't in minGroups, use the first group
 	if group == -1 {
+		if len(minGroups) == 0 {
+			return 0, nil
+		}
 		group = minGroups[0]
 	}
 
@@ -410,12 +429,14 @@ func GetNextNJudgeGroups(db *mongo.Database, ctx context.Context, n int, reset b
 		}
 
 		for cursor.Next(ctx) {
-			var result map[string]any
-			err := cursor.Decode(&result)
-			if err != nil {
+			var result groupCountResult
+			if err := cursor.Decode(&result); err != nil {
 				return nil, err
 			}
-			groupCounts[result["_id"].(int64)] = int64(result["count"].(int32))
+			groupCounts[result.ID] = result.Count
+		}
+		if err := cursor.Err(); err != nil {
+			return nil, err
 		}
 
 		// Find all groups that aren't in groups
@@ -507,20 +528,25 @@ func DeleteSeenProject(db *mongo.Database, ctx context.Context, projectId *primi
 	return err
 }
 
-// IncrementTrackSeen increments the track_seen count for a project in a specific track
+// IncrementTrackSeen increments the track_seen count for a project in a specific track.
+// Uses an atomic $inc to avoid read-modify-write races.
 func IncrementTrackSeen(db *mongo.Database, ctx context.Context, projectId primitive.ObjectID, track string) error {
-	project, err := FindProject(db, ctx, &projectId)
-	if err != nil {
-		return fmt.Errorf("error finding project: %w", err)
+	if track == "" {
+		return nil
 	}
-	if project.TrackSeen == nil {
-		project.TrackSeen = make(map[string]int64)
-	}
-	project.TrackSeen[track] += 1
-	_, err = db.Collection("projects").UpdateOne(
+	res, err := db.Collection("projects").UpdateOne(
 		ctx,
 		gin.H{"_id": projectId},
-		gin.H{"$set": gin.H{"track_seen": project.TrackSeen, "last_activity": util.Now()}},
+		gin.H{
+			"$inc": gin.H{"track_seen." + track: 1},
+			"$set": gin.H{"last_activity": util.Now()},
+		},
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return fmt.Errorf("error finding project: %s", projectId.Hex())
+	}
+	return nil
 }
