@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"server/config"
@@ -36,14 +37,14 @@ func LoginAdmin(ctx *gin.Context) {
 	}
 
 	// Return status OK if the password matches
-	if req.Password == password {
+	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(password)) == 1 {
 		state.Logger.AdminLogf("Log in")
 		ctx.JSON(http.StatusOK, gin.H{"ok": 1})
 		return
 	}
 
 	// Return status Unauthorized if the password does not match
-	state.Logger.AdminLogf("Invalid log in attempt with pass %s", req.Password)
+	state.Logger.AdminLogf("Invalid admin login attempt")
 	ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid or missing password field"})
 }
 

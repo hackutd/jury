@@ -1,11 +1,10 @@
 package router
 
 import (
-	"encoding/base64"
+	"crypto/subtle"
 	"fmt"
 	"server/config"
 	"server/database"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,38 +52,20 @@ func AuthenticateJudge() gin.HandlerFunc {
 // Authenticate Admin with Basic auth
 func AuthenticateAdmin() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		authHeader := ctx.GetHeader("Authorization")
-		if authHeader == "" {
+		username, password, ok := ctx.Request.BasicAuth()
+		if !ok {
 			no("Authorization header required with Basic auth", ctx)
 			return
 		}
 
-		// Make sure the auth header starts with "Basic "
-		if len(authHeader) < 6 || authHeader[:6] != "Basic " {
-			no("Invalid Authorization header, illegal format detected", ctx)
-			return
-		}
-
-		// Extract the base64 encoded username:password and decode it
-		userpassHash := authHeader[6:]
-		userpass, err := base64.StdEncoding.DecodeString(userpassHash)
-		if err != nil {
-			no("Invalid Authorization header, invalid base64 encoding", ctx)
-			return
-		}
-
-		// Split the username:password string
-		authSplit := strings.Split(string(userpass), ":")
-		if len(authSplit) != 2 {
-			no("Invalid Authorization header, illegal format detected", ctx)
-			return
-		}
-
+		adminPassword := config.GetEnv("JURY_ADMIN_PASSWORD")
 		// Username should be "admin" and password should be the admin password
-		if authSplit[0] != "admin" || authSplit[1] != config.GetEnv("JURY_ADMIN_PASSWORD") {
+		if username != "admin" || subtle.ConstantTimeCompare([]byte(password), []byte(adminPassword)) != 1 {
 			no("Invalid Authorization header, incorrect credentials", ctx)
 			return
 		}
+
+		ctx.Next()
 	}
 }
 
