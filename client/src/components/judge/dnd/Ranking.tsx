@@ -14,7 +14,7 @@ import Droppable from './Droppable';
 import RankItem from './RankItem';
 import CustomPointerSensor from './CustomPointerSensor';
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { postRequest } from '../../../api';
 import { errorAlert } from '../../../util';
 
@@ -40,6 +40,17 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
     const [ranked, setRanked] = useState<SortableJudgedProject[]>([]);
     const [unranked, setUnranked] = useState<SortableJudgedProject[]>([]);
     const [loaded, setLoaded] = useState(false);
+    const rankedRef = useRef<SortableJudgedProject[]>([]);
+    const unrankedRef = useRef<SortableJudgedProject[]>([]);
+    const lastSavedRanking = useRef<string[]>([]);
+    const saveSeq = useRef(0);
+
+    useEffect(() => {
+        rankedRef.current = ranked;
+    }, [ranked]);
+    useEffect(() => {
+        unrankedRef.current = unranked;
+    }, [unranked]);
 
     // Load all projects when judge loads
     useEffect(() => {
@@ -61,6 +72,9 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
 
             setRanked(rankedProjects);
             setUnranked(unrankedProjects);
+            rankedRef.current = rankedProjects;
+            unrankedRef.current = unrankedProjects;
+            lastSavedRanking.current = rankedProjects.map((p) => p.project_id);
             setLoaded(true);
         }
 
@@ -76,8 +90,8 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
         const { active, over } = event;
         const { id } = active;
 
+        // Keep overlay/active item visible while dragging over empty space.
         if (over === null) {
-            setActiveId(null);
             return;
         }
         const { id: overId } = over;
@@ -89,36 +103,49 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
 
         // If moving to new container, swap the item to the new list
         if (activeRanked !== overRanked) {
-            const activeContainer = activeRanked ? ranked : unranked;
-            const overContainer = overRanked ? ranked : unranked;
+            const activeContainer = activeRanked ? rankedRef.current : unrankedRef.current;
+            const overContainer = overRanked ? rankedRef.current : unrankedRef.current;
             const oldIndex = activeContainer.findIndex((i) => i.id === active.id);
             const newIndex = overContainer.findIndex((i) => i.id === over.id);
+            if (oldIndex === -1) return;
             const proj = activeContainer[oldIndex];
             const newActive = [
                 ...activeContainer.slice(0, oldIndex),
                 ...activeContainer.slice(oldIndex + 1),
             ];
+            const insertAt = newIndex === -1 ? newOverLength(overContainer) : newIndex;
             const newOver = [
-                ...overContainer.slice(0, newIndex),
+                ...overContainer.slice(0, insertAt),
                 proj,
-                ...overContainer.slice(newIndex),
+                ...overContainer.slice(insertAt),
             ];
             if (activeRanked) {
                 setRanked(newActive);
                 setUnranked(newOver);
+                rankedRef.current = newActive;
+                unrankedRef.current = newOver;
             } else {
                 setRanked(newOver);
                 setUnranked(newActive);
+                rankedRef.current = newOver;
+                unrankedRef.current = newActive;
             }
         }
     };
+
+    const newOverLength = (arr: SortableJudgedProject[]) => arr.length;
 
     const handleDragEnd = (event: DragEndEvent) => {
         const { active, over } = event;
         const { id } = active;
 
+        // Always clear drag UI state, even when dropped outside a container.
+        setActiveDropzone(null);
+        setActiveId(null);
+        setDisabled(false);
         if (over === null) {
-            setActiveId(null);
+            // Persist any cross-container move that already happened during drag-over.
+            void saveSort(rankedRef.current);
             return;
         }
         const { id: overId } = over;
@@ -127,22 +154,27 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
         const overRanked = isRankedObject(overId);
 
         if (activeRanked === overRanked) {
-            const currProjs = activeRanked ? ranked : unranked;
-
+            const currProjs = activeRanked ? rankedRef.current : unrankedRef.current;
             const oldIndex = currProjs.findIndex((i) => i.id === active.id);
             const newIndex = currProjs.findIndex((i) => i.id === over.id);
+            if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) {
+                if (activeRanked) void saveSort(rankedRef.current);
+                return;
+            }
             const newProjects: SortableJudgedProject[] = arrayMove(currProjs, oldIndex, newIndex);
-            activeRanked ? setRanked(newProjects) : setUnranked(newProjects);
-
-            if (activeRanked) saveSort(newProjects);
-            else saveSort(ranked);
+            if (activeRanked) {
+                setRanked(newProjects);
+                rankedRef.current = newProjects;
+                void saveSort(newProjects);
+            } else {
+                setUnranked(newProjects);
+                unrankedRef.current = newProjects;
+                void saveSort(rankedRef.current);
+            }
         } else {
-            saveSort(ranked);
+            // Cross-container moves are finalized during drag-over; persist current ranking.
+            void saveSort(rankedRef.current);
         }
-
-        setActiveDropzone(null);
-        setActiveId(null);
-        setDisabled(false);
     };
 
     // dnd-kit is strange. For active/over ids, it is a number most of the time,
@@ -157,16 +189,35 @@ const Ranking = ({ judge, deliberation }: RankingProps) => {
         }
 
         // Otherwise if dropped onto a specific object
-        const ro = ranked.find((a) => a.id === id);
+        const ro = rankedRef.current.find((a) => a.id === id);
         return !!ro;
     }
 
     const saveSort = async (projects: SortableJudgedProject[]) => {
+        const ranking = projects.map((p) => p.project_id);
+        const previous = lastSavedRanking.current;
+        const seq = ++saveSeq.current;
+        lastSavedRanking.current = ranking;
+
         // Save the rankings
-        const saveRes = await postRequest<OkResponse>('/judge/rank', 'judge', {
-            ranking: projects.map((p) => p.project_id),
-        });
+        const saveRes = await postRequest<OkResponse>('/judge/rank', 'judge', { ranking });
+        if (seq !== saveSeq.current) return;
         if (saveRes.status !== 200) {
+            // Revert to the last successfully saved ranking
+            if (judge) {
+                const allProjects = judge.seen_projects.map((p, i) => ({ id: i + 1, ...p }));
+                const rankedProjects = previous
+                    .map((r) => allProjects.find((p) => p.project_id === r))
+                    .filter(Boolean) as SortableJudgedProject[];
+                const unrankedProjects = allProjects.filter((p) => !previous.includes(p.project_id));
+                unrankedProjects.reverse();
+                setRanked(rankedProjects);
+                setUnranked(unrankedProjects);
+                rankedRef.current = rankedProjects;
+                unrankedRef.current = unrankedProjects;
+                lastSavedRanking.current = previous;
+            }
+
             // If deliberation, reload page
             if (saveRes.error.indexOf('deliberation') !== -1) {
                 window.location.reload();
