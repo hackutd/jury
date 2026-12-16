@@ -95,6 +95,18 @@ func AddProject(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "name, description, and url are required"})
 		return
 	}
+	if !util.IsValidHTTPURL(projectReq.Url) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid project url"})
+		return
+	}
+	if projectReq.TryLink != "" && !util.IsValidHTTPURL(projectReq.TryLink) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid try link url"})
+		return
+	}
+	if projectReq.VideoLink != "" && !util.IsValidHTTPURL(projectReq.VideoLink) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid video link url"})
+		return
+	}
 
 	// Get the challenge list
 	challengeList := strings.Split(projectReq.ChallengeList, ",")
@@ -305,6 +317,24 @@ func EditProject(ctx *gin.Context) {
 	err := ctx.BindJSON(&projReq)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading request body: " + err.Error()})
+		return
+	}
+
+	// Make sure name, description, and url are defined
+	if projReq.Name == "" || projReq.Description == "" || projReq.Url == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "name, description, and url are required"})
+		return
+	}
+	if !util.IsValidHTTPURL(projReq.Url) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid project url"})
+		return
+	}
+	if projReq.TryLink != "" && !util.IsValidHTTPURL(projReq.TryLink) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid try link url"})
+		return
+	}
+	if projReq.VideoLink != "" && !util.IsValidHTTPURL(projReq.VideoLink) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid video link url"})
 		return
 	}
 

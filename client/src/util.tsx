@@ -149,6 +149,19 @@ function pad(str: string, max: number) {
     return str.substring(0, max) + '...';
 }
 
+function safeUrl(url: string | null | undefined): string | null {
+    if (!url) return null;
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return url;
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 export {
     timeSince,
     arrow,
@@ -159,4 +172,5 @@ export {
     parseCSV,
     fileToString,
     pad,
+    safeUrl,
 };

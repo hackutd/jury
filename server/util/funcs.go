@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"net/url"
 	"reflect"
 	"server/models"
 	"strings"
@@ -64,6 +65,16 @@ func GroupFromTable(op *models.Options, table int64) int64 {
 		group--
 	}
 	return group
+}
+
+// IsValidHTTPURL reports whether raw is an http/https URL.
+func IsValidHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
 }
 
 // RankingToString converts a ranking array to a string

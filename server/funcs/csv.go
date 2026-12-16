@@ -142,6 +142,16 @@ func ParseProjectCsv(content string, hasHeader bool, db *mongo.Database) ([]*mod
 			videoLink = record[4]
 		}
 
+		if !util.IsValidHTTPURL(record[2]) {
+			return nil, fmt.Errorf("invalid project url: %s", record[2])
+		}
+		if tryLink != "" && !util.IsValidHTTPURL(tryLink) {
+			return nil, fmt.Errorf("invalid try link url: %s", tryLink)
+		}
+		if videoLink != "" && !util.IsValidHTTPURL(videoLink) {
+			return nil, fmt.Errorf("invalid video link url: %s", videoLink)
+		}
+
 		// Increment the table number
 		tableNum++
 
@@ -233,6 +243,16 @@ func ParseDevpostCSV(content string, db *mongo.Database) ([]*models.Project, err
 		}
 		if ignore {
 			continue
+		}
+
+		if !util.IsValidHTTPURL(record[1]) {
+			return nil, fmt.Errorf("invalid project url: %s", record[1])
+		}
+		if record[7] != "" && !util.IsValidHTTPURL(record[7]) {
+			return nil, fmt.Errorf("invalid try link url: %s", record[7])
+		}
+		if record[8] != "" && !util.IsValidHTTPURL(record[8]) {
+			return nil, fmt.Errorf("invalid video link url: %s", record[8])
 		}
 
 		// Increment the table number

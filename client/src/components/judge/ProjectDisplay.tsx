@@ -3,7 +3,7 @@ import { Helmet } from 'react-helmet';
 import { twMerge } from 'tailwind-merge';
 import Paragraph from '../Paragraph';
 import { getRequest } from '../../api';
-import { errorAlert } from '../../util';
+import { errorAlert, safeUrl } from '../../util';
 import { useGroupInfoStore } from '../../store';
 
 interface ProjectDisplayProps {
@@ -49,9 +49,13 @@ const ProjectDisplay = (props: ProjectDisplayProps) => {
                 <title>{`[${project.location}] ${project.name} | Judging | Jury`}</title>
             </Helmet>
             <h1 className="text-3xl mb-0 font-bold">
-                <a href={project.url} target="_blank" rel="noopener noreferrer">
-                    {project.name}
-                </a>
+                {safeUrl(project.url) ? (
+                    <a href={safeUrl(project.url) as string} target="_blank" rel="noopener noreferrer">
+                        {project.name}
+                    </a>
+                ) : (
+                    <span>{project.name}</span>
+                )}
             </h1>
             <h2 className="text-xl mb-2">
                 Table {project.location}

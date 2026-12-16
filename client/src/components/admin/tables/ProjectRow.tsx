@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { errorAlert, timeSince } from '../../../util';
+import { errorAlert, safeUrl, timeSince } from '../../../util';
 import DeletePopup from './DeletePopup';
 import EditProjectPopup from './EditProjectPopup';
 import { useAdminStore, useAdminTableStore, useFlagsStore, useOptionsStore } from '../../../store';
@@ -109,9 +109,18 @@ const ProjectRow = ({ project, idx }: ProjectRowProps) => {
                     ></input>
                 </td>
                 <td>
-                    <a href={project.url} className="hover:underline" target="_blank">
-                        {project.name}
-                    </a>
+                    {safeUrl(project.url) ? (
+                        <a
+                            href={safeUrl(project.url) as string}
+                            className="hover:underline"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            {project.name}
+                        </a>
+                    ) : (
+                        <span>{project.name}</span>
+                    )}
                 </td>
                 <td className="flex justify-center">
                     <button

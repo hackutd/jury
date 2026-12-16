@@ -6,7 +6,7 @@ import JuryHeader from '../../components/JuryHeader';
 import Paragraph from '../../components/Paragraph';
 import Back from '../../components/Back';
 import { getRequest, putRequest } from '../../api';
-import { errorAlert } from '../../util';
+import { errorAlert, safeUrl } from '../../util';
 import Star from '../../components/judge/Star';
 import TextArea from '../../components/TextArea';
 
@@ -113,14 +113,18 @@ const Project = () => {
             <Container noCenter={true} className="px-2">
                 <Back location="/judge" />
                 <h1 className="text-3xl mb-1 font-bold">
-                    <a
-                        href={project.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="hover:text-primary duration-200"
-                    >
-                        {project.name}
-                    </a>
+                    {safeUrl(project.url) ? (
+                        <a
+                            href={safeUrl(project.url) as string}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:text-primary duration-200"
+                        >
+                            {project.name}
+                        </a>
+                    ) : (
+                        <span>{project.name}</span>
+                    )}
                 </h1>
                 <h2 className="text-xl font-bold text-light mb-2">Table {project.location}</h2>
                 <div className="flex flex-row justify-center text-left mb-2 px-2">

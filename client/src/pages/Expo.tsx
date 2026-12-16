@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Container from '../components/Container';
 import { getRequest } from '../api';
-import { errorAlert } from '../util';
+import { errorAlert, safeUrl } from '../util';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Dropdown from '../components/Dropdown';
 import Button from '../components/Button';
@@ -170,14 +170,18 @@ const Expo = () => {
                         {projects.map((project, idx) => (
                             <tr key={idx}>
                                 <td className="px-4 py-2">
-                                    <a
-                                        href={project.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="hover:underline"
-                                    >
-                                        {project.name}
-                                    </a>
+                                    {safeUrl(project.url) ? (
+                                        <a
+                                            href={safeUrl(project.url) as string}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="hover:underline"
+                                        >
+                                            {project.name}
+                                        </a>
+                                    ) : (
+                                        <span>{project.name}</span>
+                                    )}
                                 </td>
                                 <td className="px-4 py-2">{project.location}</td>
                                 {groupInfo.enabled && (
