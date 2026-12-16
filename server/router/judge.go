@@ -353,6 +353,9 @@ func DeleteJudge(ctx *gin.Context) {
 		if err != nil {
 			return fmt.Errorf("could not get judge: %w", err)
 		}
+		if judge == nil {
+			return fmt.Errorf("judge not found")
+		}
 
 		// Delete judge from database
 		err = database.DeleteJudgeById(state.Db, sc, judgeObjectId)
