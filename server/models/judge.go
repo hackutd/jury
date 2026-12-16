@@ -1,9 +1,10 @@
 package models
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"math/rand"
+	"math/big"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -44,10 +45,21 @@ type AggRanking struct {
 	Score     int64              `bson:"score" json:"score"`
 }
 
-func NewJudge(name string, email string, track string, notes string, group int64) *Judge {
+// NewJudge creates a new judge with a randomly generated login code.
+func NewJudge(name string, email string, track string, notes string, group int64) (*Judge, error) {
+	code, err := RandCode()
+	if err != nil {
+		return nil, err
+	}
+
+	return newJudge(name, email, track, notes, group, code), nil
+}
+
+// newJudge creates a new judge with the given login code.
+func newJudge(name string, email string, track string, notes string, group int64, code string) *Judge {
 	return &Judge{
 		Token:        "",
-		Code:         RandCode(),
+		Code:         code,
 		Name:         name,
 		Email:        email,
 		Active:       true,
@@ -67,9 +79,13 @@ func NewJudge(name string, email string, track string, notes string, group int64
 	}
 }
 
-// RandCode generates a random 8 digit code
-func RandCode() string {
-	return fmt.Sprintf("%d", rand.Intn(90000000)+10000000)
+// RandCode generates a random 8 digit judge login code.
+func RandCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(90000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d", n.Int64()+10000000), nil
 }
 
 func JudgeProjectFromProject(project *Project, notes string, starred bool) *JudgedProject {
@@ -121,7 +137,7 @@ func NewAggRanking(projectId primitive.ObjectID, score int64) *AggRanking {
 // NewDummyJudge creates a dummy judge that acts as a placeholder for system actions
 // This is used for things like hiding projects when absent >3 times automatically
 func NewDummyJudge() *Judge {
-	dummyJudge := NewJudge("system", "", "", "", 0)
+	dummyJudge := newJudge("system", "", "", "", 0, "")
 	dummyJudge.Id = primitive.NilObjectID
 	return dummyJudge
 }

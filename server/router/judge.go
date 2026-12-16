@@ -69,7 +69,10 @@ func AddJudge(ctx *gin.Context) {
 		}
 
 		// Create the judge
-		judge = models.NewJudge(judgeReq.Name, judgeReq.Email, judgeReq.Track, judgeReq.Notes, group)
+		judge, err = models.NewJudge(judgeReq.Name, judgeReq.Email, judgeReq.Track, judgeReq.Notes, group)
+		if err != nil {
+			return fmt.Errorf("error generating judge code: %w", err)
+		}
 
 		// Insert the judge into the database
 		err = database.InsertJudge(state.Db, sc, judge)
@@ -349,6 +352,9 @@ func DeleteJudge(ctx *gin.Context) {
 		judge, err := database.FindJudge(state.Db, sc, judgeObjectId)
 		if err != nil {
 			return fmt.Errorf("could not get judge: %w", err)
+		}
+		if judge == nil {
+			return fmt.Errorf("judge not found")
 		}
 
 		// Delete judge from database
@@ -1249,7 +1255,10 @@ func AddJudgeFromQR(ctx *gin.Context) {
 		}
 
 		// Create the judge
-		judge = models.NewJudge(qrReq.Name, qrReq.Email, qrReq.Track, "", group)
+		judge, err = models.NewJudge(qrReq.Name, qrReq.Email, qrReq.Track, "", group)
+		if err != nil {
+			return fmt.Errorf("error generating judge code: %w", err)
+		}
 		track = judge.Track
 
 		// Insert the judge into the database

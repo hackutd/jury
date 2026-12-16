@@ -119,6 +119,29 @@ CSV Judge Two,csv_judge_two@example.com,AI,Track judge note
 
 	listRes := util.GetRequest(context.Logger, "/judge/list", util.AdminAuth())
 
+	// Login codes must stay 8 digits and unique, otherwise a judge can log in
+	// as somebody else (D9).
+	var listedJudges []map[string]any
+	if err := json.Unmarshal([]byte(listRes), &listedJudges); err != nil {
+		return util.NewResult(false, "Could not parse judge list: "+err.Error())
+	}
+	codes := make(map[string]bool, len(listedJudges))
+	for _, judge := range listedJudges {
+		code, _ := judge["code"].(string)
+		if len(code) != 8 {
+			return util.NewResult(false, fmt.Sprintf("Judge code should be 8 digits, got %q", code))
+		}
+		for _, c := range code {
+			if c < '0' || c > '9' {
+				return util.NewResult(false, fmt.Sprintf("Judge code should be numeric, got %q", code))
+			}
+		}
+		if codes[code] {
+			return util.NewResult(false, "Two judges share the code "+code)
+		}
+		codes[code] = true
+	}
+
 	checks := []struct {
 		email string
 		name  string

@@ -62,6 +62,9 @@ func IncrementJudgeGroupNum(db *mongo.Database) error {
 		}
 
 		// Increment the group number for each judge
+		if options.NumGroups <= 0 {
+			return fmt.Errorf("invalid number of groups: %d", options.NumGroups)
+		}
 		for _, judge := range judges {
 			judge.Group = (judge.Group + 1) % options.NumGroups
 		}

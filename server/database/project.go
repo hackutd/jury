@@ -457,19 +457,29 @@ func SetProjectsNum(db *mongo.Database, ctx context.Context, ids []primitive.Obj
 	return err
 }
 
-// DecrementDeletedJudgeSeen will decrement the seen count of each project seen by the deleted judge
+// DecrementDeletedJudgeSeen will decrement the seen count of each project seen by the deleted judge.
+// For track judges, the per-track counter is decremented instead of the global seen count.
 func DecrementDeletedJudgeSeen(db *mongo.Database, ctx context.Context, judge *models.Judge) error {
+	if judge == nil || len(judge.SeenProjects) == 0 {
+		return nil
+	}
+
 	// Get a list of all project IDs that the judge has seen
 	seenProjects := make([]primitive.ObjectID, 0, len(judge.SeenProjects))
 	for _, p := range judge.SeenProjects {
 		seenProjects = append(seenProjects, p.ProjectId)
 	}
 
+	inc := gin.H{"seen": -1}
+	if judge.Track != "" {
+		inc = gin.H{"track_seen." + judge.Track: -1}
+	}
+
 	// Decrement all projects
 	_, err := db.Collection("projects").UpdateMany(
 		ctx,
 		gin.H{"_id": gin.H{"$in": seenProjects}},
-		gin.H{"$inc": gin.H{"seen": -1}},
+		gin.H{"$inc": inc},
 	)
 	return err
 }

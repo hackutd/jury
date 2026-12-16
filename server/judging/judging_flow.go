@@ -172,6 +172,11 @@ func MoveJudgeGroup(db *mongo.Database, ctx context.Context, judge *models.Judge
 	// Increment the count of projects seen in the group
 	judge.GroupSeen++
 
+	// If the group has no projects or groups are misconfigured, don't advance
+	if numProjects <= 0 || options.NumGroups <= 0 {
+		return nil
+	}
+
 	// If the judge has seen more than the proportion of projects in the group, move them to a new group
 	if float64(judge.GroupSeen)/float64(numProjects) >= options.AutoSwitchProp {
 		judge.Group = (judge.Group + 1) % options.NumGroups
@@ -407,6 +412,9 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 
 	// Group checking logic
 	if options.MultiGroup {
+		if options.NumGroups <= 0 {
+			return projects, nil
+		}
 		attempts := int64(0)
 		for {
 			// Filter out projects not in judge's group

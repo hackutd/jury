@@ -47,7 +47,7 @@ func SendJudgeEmail(judge *models.Judge, hostname string) error {
 	auth := smtp.PlainAuth("jury", username, password, smtpHost)
 
 	// Other info
-	appName := config.GetEnv("VITE_JURY_NAME")
+	appName := config.GetOptEnv("VITE_JURY_NAME", "Jury")
 
 	// Message body
 	var body bytes.Buffer
@@ -99,9 +99,9 @@ func FillTemplate(name string, baseUrl string, code string, appName string) ([]b
 
 // Send email with Sendgrid
 func sendgridEmail(sendgridApiKey string, judge *models.Judge, hostname string) error {
-	appName := config.GetEnv("VITE_JURY_NAME")
+	appName := config.GetOptEnv("VITE_JURY_NAME", "Jury")
 
-	from := mail.NewEmail(config.GetEnv("EMAIL_FROM_NAME"), config.GetEnv("EMAIL_FROM"))
+	from := mail.NewEmail(config.GetOptEnv("EMAIL_FROM_NAME", "Jury"), config.GetEnv("EMAIL_FROM"))
 	subject := "Jury Judging Platform [" + appName + "]"
 	to := mail.NewEmail(judge.Name, judge.Email)
 

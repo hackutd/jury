@@ -13,20 +13,46 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-// InsertJudge inserts a judge into the database
+// maxJudgeCodeAttempts bounds how many times a colliding judge code is
+// regenerated before the insert gives up.
+const maxJudgeCodeAttempts = 5
+
+// InsertJudge inserts a judge into the database. If the judge's login code is
+// already taken it generates a new one and tries again, so two judges cannot
+// share a code and log in as each other.
 func InsertJudge(db *mongo.Database, ctx context.Context, judge *models.Judge) error {
-	_, err := db.Collection("judges").InsertOne(ctx, judge)
-	return err
+	for attempt := 0; attempt < maxJudgeCodeAttempts; attempt++ {
+		existing, err := FindJudgeByCode(db, ctx, judge.Code)
+		if err != nil {
+			return err
+		}
+		if existing == nil {
+			_, err = db.Collection("judges").InsertOne(ctx, judge)
+			// A duplicate key error means the code is taken; regenerate it.
+			if err == nil || !mongo.IsDuplicateKeyError(err) {
+				return err
+			}
+		}
+
+		code, err := models.RandCode()
+		if err != nil {
+			return err
+		}
+		judge.Code = code
+	}
+
+	return fmt.Errorf("could not generate an unused judge code after %d attempts", maxJudgeCodeAttempts)
 }
 
-// InsertJudges inserts multiple judges into the database
+// InsertJudges inserts multiple judges into the database. Each insert goes
+// through InsertJudge so every code is checked for uniqueness.
 func InsertJudges(db *mongo.Database, ctx context.Context, judges []*models.Judge) error {
-	var docs []any
 	for _, judge := range judges {
-		docs = append(docs, judge)
+		if err := InsertJudge(db, ctx, judge); err != nil {
+			return err
+		}
 	}
-	_, err := db.Collection("judges").InsertMany(ctx, docs)
-	return err
+	return nil
 }
 
 // FindJudge finds a judge by ID
