@@ -329,7 +329,7 @@ func GetChallenges(db *mongo.Database, ctx context.Context) ([]string, error) {
 	}
 
 	// Convert the map to a list
-	var challengeList []string
+	challengeList := []string{}
 	for challenge := range challenges {
 		challengeList = append(challengeList, challenge)
 	}

@@ -13,7 +13,7 @@ const ChallengeBlock = () => {
                 errorAlert(challengesRes);
                 return;
             }
-            setChallenges(challengesRes.data as string[]);
+            setChallenges((challengesRes.data as string[]) ?? []);
         }
 
         fetchData();
