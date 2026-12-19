@@ -649,7 +649,7 @@ const AdminSettings = () => {
                         disabled={running || !multiGroup}
                         tooltip={
                             !multiGroup
-                                ? 'Enable multi-group judging in Judging Parameters before reassigning judge groups'
+                                ? 'Multi-group judging is not enabled'
                                 : undefined
                         }
                         type="gold"
