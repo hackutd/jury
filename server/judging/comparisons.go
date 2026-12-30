@@ -3,6 +3,7 @@ package judging
 import (
 	"context"
 	"errors"
+	"fmt"
 	"server/database"
 	"server/models"
 	"sync"
@@ -105,6 +106,10 @@ func (c *Comparisons) AddProjectToComparisons(p *models.Project) error {
 	c.Mutex.Lock()
 	defer c.Mutex.Unlock()
 
+	if _, exists := c.IdNumMap[p.Id]; exists {
+		return fmt.Errorf("project %s already exists in comparisons", p.Id.Hex())
+	}
+
 	// Add project to map
 	num := len(c.IdNumMap)
 	c.IdNumMap[p.Id] = num
@@ -125,8 +130,19 @@ func (c *Comparisons) RemoveProjectFromComparison(id primitive.ObjectID) error {
 	c.Mutex.Lock()
 	defer c.Mutex.Unlock()
 
-	// Get project to remove
-	removeId := c.IdNumMap[id]
+	// Get project to remove; removing an unknown project is a no-op
+	removeId, ok := c.IdNumMap[id]
+	if !ok {
+		return nil
+	}
+
+	// Remove project from the map and shift later indexes down
+	delete(c.IdNumMap, id)
+	for otherId, idx := range c.IdNumMap {
+		if idx > removeId {
+			c.IdNumMap[otherId] = idx - 1
+		}
+	}
 
 	// Remove project from each row
 	for i, v := range c.Arr {
@@ -200,6 +216,15 @@ func (c *Comparisons) FindLeastCompared(projects []*models.Project, prevSeen []m
 	return minProj
 }
 
+// Replace swaps the comparison matrix and ID map under the lock.
+func (c *Comparisons) Replace(other *Comparisons) {
+	c.Mutex.Lock()
+	defer c.Mutex.Unlock()
+
+	c.Arr = other.Arr
+	c.IdNumMap = other.IdNumMap
+}
+
 // ReloadComparisons will reload the comparisons from the database.
 // The new matrix is built before the lock is taken so readers never see a
 // partially swapped matrix.
@@ -209,11 +234,7 @@ func ReloadComparisons(db *mongo.Database, ctx context.Context, comparisons *Com
 		return err
 	}
 
-	comparisons.Mutex.Lock()
-	defer comparisons.Mutex.Unlock()
-
-	comparisons.Arr = newComps.Arr
-	comparisons.IdNumMap = newComps.IdNumMap
+	comparisons.Replace(newComps)
 
 	return nil
 }
