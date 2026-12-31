@@ -124,6 +124,28 @@ func TestJudgeLogfNilJudge(t *testing.T) {
 	}
 }
 
+func TestLoggerMemoryRingBufferEvictsOldest(t *testing.T) {
+	logger := &Logger{memoryLimit: 3}
+	for i := 1; i <= 5; i++ {
+		if err := logger.SystemLogf("entry %d", i); err != nil {
+			t.Fatalf("SystemLogf() returned error: %v", err)
+		}
+	}
+
+	if len(logger.Memory) != 3 {
+		t.Fatalf("memory holds %d entries, want capacity 3", len(logger.Memory))
+	}
+	lines := strings.Split(logger.Get(), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("Get() returned %d lines, want 3: %q", len(lines), lines)
+	}
+	for i, want := range []string{"entry 3", "entry 4", "entry 5"} {
+		if !strings.Contains(lines[i], want) {
+			t.Fatalf("line %d = %q, want it to contain %q", i, lines[i], want)
+		}
+	}
+}
+
 func TestLoggerWritesAsynchronouslyInOrder(t *testing.T) {
 	sink := &recordingSink{}
 	var errOut bytes.Buffer

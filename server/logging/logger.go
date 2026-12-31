@@ -28,12 +28,14 @@ type Logger struct {
 	Mutex  sync.Mutex
 	Memory []string
 
-	sink   logSink
-	queue  chan string
-	wg     sync.WaitGroup
-	closed bool
-	errOut io.Writer
-	errMu  sync.Mutex
+	sink        logSink
+	queue       chan string
+	wg          sync.WaitGroup
+	closed      bool
+	errOut      io.Writer
+	errMu       sync.Mutex
+	memoryLimit int
+	memoryHead  int
 }
 
 type LogType int
@@ -45,8 +47,9 @@ const (
 )
 
 const (
-	DbLogLimit   = 10000
-	LogQueueSize = 1024
+	DbLogLimit     = 10000
+	MemoryLogLimit = 10000
+	LogQueueSize   = 1024
 )
 
 func NewLogger(db *mongo.Database) (*Logger, error) {
@@ -61,12 +64,16 @@ func NewLogger(db *mongo.Database) (*Logger, error) {
 	for _, log := range dbLogs {
 		memory = append(memory, log.Entries...)
 	}
+	if len(memory) > MemoryLogLimit {
+		memory = memory[len(memory)-MemoryLogLimit:]
+	}
 
 	logger := &Logger{
-		Mutex:  sync.Mutex{},
-		Memory: memory,
-		sink:   &mongoLogSink{db: db},
-		errOut: os.Stderr,
+		Mutex:       sync.Mutex{},
+		Memory:      memory,
+		sink:        &mongoLogSink{db: db},
+		errOut:      os.Stderr,
+		memoryLimit: MemoryLogLimit,
 	}
 	logger.startWriter()
 	return logger, nil
@@ -196,6 +203,42 @@ func (s *mongoLogSink) write(item string) error {
 
 // Logf logs a message to the log file.
 // The time is prepended to the message and a newline is appended.
+func (l *Logger) memoryLimitValue() int {
+	if l.memoryLimit > 0 {
+		return l.memoryLimit
+	}
+	return MemoryLogLimit
+}
+
+func (l *Logger) appendMemory(line string) {
+	limit := l.memoryLimitValue()
+	if len(l.Memory) > limit {
+		l.Memory = append([]string(nil), l.Memory[len(l.Memory)-limit:]...)
+		l.memoryHead = 0
+	}
+	if len(l.Memory) < limit {
+		l.Memory = append(l.Memory, line)
+		return
+	}
+	if l.memoryHead < 0 || l.memoryHead >= len(l.Memory) {
+		l.memoryHead = 0
+	}
+	l.Memory[l.memoryHead] = line
+	l.memoryHead = (l.memoryHead + 1) % len(l.Memory)
+}
+
+func (l *Logger) memoryLines() []string {
+	limit := l.memoryLimitValue()
+	if len(l.Memory) < limit || l.memoryHead == 0 {
+		return append([]string(nil), l.Memory...)
+	}
+	head := l.memoryHead % len(l.Memory)
+	lines := make([]string, 0, len(l.Memory))
+	lines = append(lines, l.Memory[head:]...)
+	lines = append(lines, l.Memory[:head]...)
+	return lines
+}
+
 func (l *Logger) Logf(t LogType, message string, args ...interface{}) error {
 	// Form output string
 	userInput := fmt.Sprintf(message, args...)
@@ -203,7 +246,7 @@ func (l *Logger) Logf(t LogType, message string, args ...interface{}) error {
 
 	l.Mutex.Lock()
 	// Write to memory
-	l.Memory = append(l.Memory, output)
+	l.appendMemory(output)
 
 	// Queue the database write without waiting for the database.
 	dropped := false
@@ -264,5 +307,5 @@ func (l *Logger) Get() string {
 	l.Mutex.Lock()
 	defer l.Mutex.Unlock()
 
-	return strings.Join(l.Memory, "\n")
+	return strings.Join(l.memoryLines(), "\n")
 }
