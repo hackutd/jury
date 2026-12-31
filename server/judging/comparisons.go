@@ -3,7 +3,6 @@ package judging
 import (
 	"context"
 	"errors"
-	"fmt"
 	"server/database"
 	"server/models"
 	"sync"
@@ -98,66 +97,6 @@ func LoadComparisonsWithTx(db *mongo.Database, ctx context.Context) (*Comparison
 	}
 
 	return CreateComparisons(projects, judges), nil
-}
-
-// AddProjectToComparisons will increase the size of the comparisons array when
-// adding a project to the database
-func (c *Comparisons) AddProjectToComparisons(p *models.Project) error {
-	c.Mutex.Lock()
-	defer c.Mutex.Unlock()
-
-	if _, exists := c.IdNumMap[p.Id]; exists {
-		return fmt.Errorf("project %s already exists in comparisons", p.Id.Hex())
-	}
-
-	// Add project to map
-	num := len(c.IdNumMap)
-	c.IdNumMap[p.Id] = num
-
-	// Increase size of matrix
-	for i := range c.Arr {
-		c.Arr[i] = append(c.Arr[i], 0)
-	}
-	c.Arr = append(c.Arr, make([]int, num+1))
-
-	return nil
-}
-
-// RemoveProjectFromComparison removes a project from the comparisons array.
-// This is a really expensive function, but should only be run when projects are deleted,
-// which really shouldn't happen all that often.
-func (c *Comparisons) RemoveProjectFromComparison(id primitive.ObjectID) error {
-	c.Mutex.Lock()
-	defer c.Mutex.Unlock()
-
-	// Get project to remove; removing an unknown project is a no-op
-	removeId, ok := c.IdNumMap[id]
-	if !ok {
-		return nil
-	}
-
-	// Remove project from the map and shift later indexes down
-	delete(c.IdNumMap, id)
-	for otherId, idx := range c.IdNumMap {
-		if idx > removeId {
-			c.IdNumMap[otherId] = idx - 1
-		}
-	}
-
-	// Remove project from each row
-	for i, v := range c.Arr {
-		c.Arr[i] = removeSliceItem(v, removeId)
-	}
-
-	// Remove the row itself
-	c.Arr = removeSliceItem(c.Arr, removeId)
-
-	return nil
-}
-
-// removeSliceItem removes an item from a slice
-func removeSliceItem[T any](slice []T, s int) []T {
-	return append(slice[:s], slice[s+1:]...)
 }
 
 // Once a judge has judged a project, add all pairs of that project to
