@@ -54,7 +54,7 @@ const UploadCSVForm = (props: UploadCSVFormProps) => {
         // Create the form data object
         const formData = new FormData();
         formData.append('csv', file as Blob);
-        formData.append('headerRow', headerRow.toString());
+        formData.append('hasHeader', headerRow.toString());
 
         // Add no email send if judge
         if (props.format === 'judge') {
