@@ -27,12 +27,6 @@ const DefaultTrackViews = int64(3)
 // before it is automatically hidden.
 const absentHideThreshold = int64(3)
 
-func SkipCurrentProject(db *mongo.Database, judge *models.Judge, comps *Comparisons, reason string, getNew bool) error {
-	return database.WithTransaction(db, func(sc mongo.SessionContext) error {
-		return SkipCurrentProjectWithTx(db, sc, judge, comps, reason, getNew)
-	})
-}
-
 // SkipCurrentProjectWithTx skips the current project for a judge.
 // This is in the judging module instead of the database module to avoid dependency cycles.
 // This should be run in a transaction.

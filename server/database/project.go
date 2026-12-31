@@ -301,12 +301,6 @@ func UpdateProjects(db *mongo.Database, ctx context.Context, projects []*models.
 	return err
 }
 
-// DecrementProjectSeenCount decrements the seen count of a project (after being skipped)
-func DecrementProjectSeenCount(db *mongo.Database, ctx context.Context, project *models.Project) error {
-	_, err := db.Collection("projects").UpdateOne(ctx, gin.H{"_id": project.Id}, gin.H{"$inc": gin.H{"seen": -1}})
-	return err
-}
-
 // GetNumProjectsInGroup returns the number of projects in a group
 func GetNumProjectsInGroup(db *mongo.Database, ctx context.Context, group int64) (int64, error) {
 	return db.Collection("projects").CountDocuments(ctx, gin.H{"group": group, "active": true})
@@ -335,33 +329,6 @@ func GetChallenges(db *mongo.Database, ctx context.Context) ([]string, error) {
 	}
 
 	return challengeList, nil
-}
-
-// UpdateProjectStars updates the starred count of a project, incrementing or decrementing it
-func UpdateProjectStars(db *mongo.Database, ctx context.Context, projId primitive.ObjectID, increment bool) error {
-	change := -1
-	if increment {
-		change = 1
-	}
-
-	_, err := db.Collection("projects").UpdateOne(ctx, gin.H{"_id": projId}, gin.H{"$inc": gin.H{"stars": change}})
-	return err
-}
-
-// UpdateProjectScores updates the scores of the projects given the diff
-func UpdateProjectScores(db *mongo.Database, ctx context.Context, scoreDiff *map[primitive.ObjectID]int) error {
-	models := make([]mongo.WriteModel, 0, len(*scoreDiff))
-	for id, diff := range *scoreDiff {
-		models = append(models, mongo.NewUpdateOneModel().SetFilter(gin.H{"_id": id}).SetUpdate(gin.H{"$inc": gin.H{"score": diff}}))
-	}
-
-	opts := options.BulkWrite().SetOrdered(false)
-	_, err := db.Collection("projects").BulkWrite(ctx, models, opts)
-	if err != nil {
-		return fmt.Errorf("error updating projects in database: %w", err)
-	}
-
-	return nil
 }
 
 // GetMaxTableNum returns the max table number assigned to a project;
