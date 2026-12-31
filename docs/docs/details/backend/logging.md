@@ -12,7 +12,7 @@ The logger will log all actions that happen. To do this, use the `state.Logger` 
 - `JudgeLogf`: Log something the judge does
 - `AdminLogf`: Log something the admin does
 
-The logger will write to the backend's memory, as well as the database. When the server restarts, Jury will load all logs from the database.
+The logger writes each entry to a bounded in-memory ring buffer and queues it for an asynchronous write to the database, so database latency does not block request handlers. Write failures are reported to stderr. When the server restarts, Jury loads the persisted logs from the database, keeping the most recent entries in memory.
 
 ## Example log output
 

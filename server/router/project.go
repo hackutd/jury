@@ -10,6 +10,7 @@ import (
 	"server/judging"
 	"server/models"
 	"server/util"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -987,14 +988,45 @@ func BalanceProjectGroups(ctx *gin.Context) {
 	// }
 }
 
-// GET /admin/log - Returns the log file
+const (
+	defaultLogPageSize = 1000
+	maxLogPageSize     = 5000
+)
+
+// GET /admin/log - Returns a page of the log file
 func GetLog(ctx *gin.Context) {
 	// Get the state from the context
 	state := GetState(ctx)
 
-	// Get the log file
-	log := state.Logger.Get()
+	offset := 0
+	if raw := ctx.Query("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "offset must be a non-negative integer"})
+			return
+		}
+		offset = parsed
+	}
+
+	limit := defaultLogPageSize
+	if raw := ctx.Query("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "limit must be a positive integer"})
+			return
+		}
+		if parsed > maxLogPageSize {
+			parsed = maxLogPageSize
+		}
+		limit = parsed
+	}
+
+	// Get the requested log page
+	log, total := state.Logger.GetPage(offset, limit)
+	if offset > total {
+		offset = total
+	}
 
 	// Send OK
-	ctx.JSON(http.StatusOK, gin.H{"log": log})
+	ctx.JSON(http.StatusOK, gin.H{"log": log, "total": total, "offset": offset, "limit": limit})
 }

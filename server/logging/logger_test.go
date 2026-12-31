@@ -146,6 +146,56 @@ func TestLoggerMemoryRingBufferEvictsOldest(t *testing.T) {
 	}
 }
 
+func TestLoggerGetPage(t *testing.T) {
+	logger := &Logger{}
+	for i := 1; i <= 5; i++ {
+		if err := logger.SystemLogf("entry %d", i); err != nil {
+			t.Fatalf("SystemLogf() returned error: %v", err)
+		}
+	}
+
+	tests := []struct {
+		name      string
+		offset    int
+		limit     int
+		wantCount int
+		wantFirst string
+		wantLast  string
+		wantTotal int
+	}{
+		{name: "first page", offset: 0, limit: 2, wantCount: 2, wantFirst: "entry 1", wantLast: "entry 2", wantTotal: 5},
+		{name: "middle page", offset: 2, limit: 2, wantCount: 2, wantFirst: "entry 3", wantLast: "entry 4", wantTotal: 5},
+		{name: "partial final page", offset: 4, limit: 2, wantCount: 1, wantFirst: "entry 5", wantLast: "entry 5", wantTotal: 5},
+		{name: "offset past end", offset: 10, limit: 2, wantCount: 0, wantTotal: 5},
+		{name: "negative offset clamps to start", offset: -5, limit: 2, wantCount: 2, wantFirst: "entry 1", wantLast: "entry 2", wantTotal: 5},
+		{name: "non-positive limit returns all", offset: 0, limit: 0, wantCount: 5, wantFirst: "entry 1", wantLast: "entry 5", wantTotal: 5},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, total := logger.GetPage(tt.offset, tt.limit)
+			if total != tt.wantTotal {
+				t.Fatalf("total = %d, want %d", total, tt.wantTotal)
+			}
+			lines := []string{}
+			if page != "" {
+				lines = strings.Split(page, "\n")
+			}
+			if len(lines) != tt.wantCount {
+				t.Fatalf("page has %d lines, want %d: %q", len(lines), tt.wantCount, page)
+			}
+			if tt.wantCount > 0 {
+				if !strings.Contains(lines[0], tt.wantFirst) {
+					t.Fatalf("first line = %q, want it to contain %q", lines[0], tt.wantFirst)
+				}
+				if !strings.Contains(lines[len(lines)-1], tt.wantLast) {
+					t.Fatalf("last line = %q, want it to contain %q", lines[len(lines)-1], tt.wantLast)
+				}
+			}
+		})
+	}
+}
+
 func TestLoggerWritesAsynchronouslyInOrder(t *testing.T) {
 	sink := &recordingSink{}
 	var errOut bytes.Buffer

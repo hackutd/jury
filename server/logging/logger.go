@@ -304,8 +304,28 @@ func typeToString(t LogType) string {
 
 // Get returns the log file contents as a string.
 func (l *Logger) Get() string {
+	page, _ := l.GetPage(0, -1)
+	return page
+}
+
+// GetPage returns a newline-joined page of log entries starting at offset,
+// together with the total number of entries currently retained in memory.
+// A non-positive limit returns all entries from offset onward.
+func (l *Logger) GetPage(offset, limit int) (string, int) {
 	l.Mutex.Lock()
 	defer l.Mutex.Unlock()
 
-	return strings.Join(l.memoryLines(), "\n")
+	entries := l.memoryLines()
+	total := len(entries)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if limit > 0 && limit < end-offset {
+		end = offset + limit
+	}
+	return strings.Join(entries[offset:end], "\n"), total
 }
