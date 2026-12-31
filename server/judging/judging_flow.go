@@ -451,6 +451,11 @@ func FindAvailableItems(db *mongo.Database, ctx context.Context, judge *models.J
 
 // GetNextFreeProject - Get the next project in front of the current judges' table number
 func GetNextFreeProject(currTableNum int64, projects []*models.Project) (*models.Project, error) {
+	// No projects to pick from
+	if len(projects) == 0 {
+		return nil, nil
+	}
+
 	// If last location is -1, pick a random project
 	if currTableNum == -1 {
 		return projects[rand.Intn(len(projects))], nil

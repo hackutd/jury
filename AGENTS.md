@@ -49,3 +49,7 @@ Formatting: Prettier (`.prettierrc`: 4-space indent, single quotes, print width 
 ## Deployment
 
 `Dockerfile` is a multi-stage build: builds the client, copies it into the Go server's `public/`, compiles a static Go binary into a `scratch` image (GIN_MODE=release). `VITE_*` values are baked in at build time as build args. Pushes to `master` build and deploy the staging app (`.github/workflows/deploy.yml`) to https://jury-dev.mikz.dev.
+
+## Creating a PR
+
+Before you create any pull request (PR), make sure you read the `.github/PULL_REQUEST_TEMPLATE.md` and ensure all checklist items are done.

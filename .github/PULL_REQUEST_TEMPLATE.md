@@ -23,4 +23,5 @@ Delete options that do not apply:
 - [ ] Documentation has been updated (or verify that documentation does not need updating)
 - [ ] All existing functionality still works (except for breaking changes)
 - [ ] My PR is not AI slop--I know what the code does and have manually reviewed the changes
+- [ ] All unit tests pass and new *high quality* unit tests have been added for new functionality (if applicable)
 - [ ] My code has been reviewed by at least one reviewer
