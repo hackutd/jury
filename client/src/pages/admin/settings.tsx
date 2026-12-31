@@ -34,12 +34,14 @@ const SettingsButton = ({
     children,
     onClick,
     disabled,
+    tooltip,
     className,
     type = 'primary',
 }: {
     children: React.ReactNode;
     onClick: () => void;
     disabled?: boolean;
+    tooltip?: string;
     className?: string;
     type?: 'primary' | 'error' | 'gold' | 'outline';
 }) => (
@@ -47,6 +49,7 @@ const SettingsButton = ({
         type={type}
         onClick={onClick}
         disabled={disabled}
+        tooltip={tooltip}
         className={twMerge('my-2 h-max text-lg md:text-2xl py-[2px] md:py-1', className)}
     >
         {children}
@@ -641,7 +644,16 @@ const AdminSettings = () => {
                         Reassigns all judges to groups. The number of judges in each group will be
                         kept as even as possible.
                     </Description>
-                    <SettingsButton onClick={() => setJudgeReassignPopup(true)} type="gold">
+                    <SettingsButton
+                        onClick={() => setJudgeReassignPopup(true)}
+                        disabled={running || !multiGroup}
+                        tooltip={
+                            !multiGroup
+                                ? 'Multi-group judging is not enabled'
+                                : undefined
+                        }
+                        type="gold"
+                    >
                         Reassign
                     </SettingsButton>
 
