@@ -129,7 +129,9 @@ func (l *Logger) Logf(t LogType, message string, args ...interface{}) error {
 	l.Memory = append(l.Memory, output)
 
 	// Write to database
-	l.writeToDb(output)
+	if l.DbRef != nil {
+		_ = l.writeToDb(output)
+	}
 
 	return nil
 }
@@ -142,13 +144,13 @@ func (l *Logger) SystemLogf(message string, args ...interface{}) error {
 // JudgeLogf logs a message with the Judge LogType.
 // This will include a judge and project (if defined) in the log message.
 func (l *Logger) JudgeLogf(judge *models.Judge, message string, args ...interface{}) error {
-	judgeDisplay := ""
-	if judge != nil {
-		judgeDisplay = fmt.Sprintf("Judge %s (%s) | ", judge.Name, judge.Id.Hex())
+	if judge == nil {
+		return l.Logf(Judge, message, args...)
 	}
 
-	judgeMessage := fmt.Sprintf("%s%s", judgeDisplay, message)
-	return l.Logf(Judge, judgeMessage, args...)
+	judgeDisplay := fmt.Sprintf("Judge %s (%s) | ", judge.Name, judge.Id.Hex())
+	judgeArgs := append([]interface{}{judgeDisplay}, args...)
+	return l.Logf(Judge, "%s"+message, judgeArgs...)
 }
 
 // AdminLogf logs a message with the Admin LogType.
