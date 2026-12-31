@@ -3,6 +3,7 @@ package funcs
 import (
 	"bytes"
 	"crypto/tls"
+	_ "embed"
 	"fmt"
 	"html/template"
 	"net"
@@ -14,6 +15,11 @@ import (
 	"github.com/sendgrid/sendgrid-go"
 	"github.com/sendgrid/sendgrid-go/helpers/mail"
 )
+
+//go:embed email.html
+var emailTemplateHTML string
+
+var emailTemplate = template.Must(template.New("email.html").Parse(emailTemplateHTML))
 
 // CheckEmail checks to see if the email is valid
 func CheckEmail(email string) bool {
@@ -66,16 +72,11 @@ func SendJudgeEmail(judge *models.Judge, hostname string) error {
 	return err
 }
 
-// FillTemplate fills the email template with the given data
+// FillTemplate fills the embedded email template with the given data
 func FillTemplate(name string, baseUrl string, code string, appName string) ([]byte, error) {
 	var body bytes.Buffer
 
-	t, err := template.ParseFiles("email.html")
-	if err != nil {
-		return nil, err
-	}
-
-	err = t.Execute(&body, struct {
+	err := emailTemplate.Execute(&body, struct {
 		Name      string
 		BaseUrl   string
 		CodeLeft  string
@@ -116,13 +117,24 @@ func sendgridEmail(sendgridApiKey string, judge *models.Judge, hostname string) 
 	return err
 }
 
+const smtpTimeout = 5 * time.Second
+
 func sendEmailWithTimeout(host string, port string, auth smtp.Auth, from string, to []string, body []byte) error {
-	// Dial SMTP with 5 second timeout
-	conn, err := net.DialTimeout("tcp", host+":"+port, 5*time.Second)
+	return sendEmail(host, port, smtpTimeout, auth, from, to, body)
+}
+
+func sendEmail(host string, port string, timeout time.Duration, auth smtp.Auth, from string, to []string, body []byte) error {
+	// Dial SMTP with timeout
+	conn, err := net.DialTimeout("tcp", host+":"+port, timeout)
 	if err != nil {
 		return fmt.Errorf("failed to connect to email server: %v", err)
 	}
 	defer conn.Close()
+
+	// Bound the entire SMTP session so a stalled server cannot hold the request open indefinitely.
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return fmt.Errorf("failed to set email connection deadline: %v", err)
+	}
 
 	// Create SMTP client
 	client, err := smtp.NewClient(conn, host)
