@@ -180,34 +180,17 @@ func AddJudgesCsv(ctx *gin.Context) {
 	// Get the state from the context
 	state := GetState(ctx)
 
-	// Get the CSV file from the request
-	file, err := ctx.FormFile("csv")
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading CSV file from request: " + err.Error()})
-		return
-	}
-
 	// Get the form fields from the request
 	hasHeader := ctx.PostForm("hasHeader") == "true"
 	noSend := ctx.PostForm("noSend") == "true"
 
-	// Open the file
-	f, err := file.Open()
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error opening CSV file: " + err.Error()})
-		return
-	}
-
-	// Read the file
-	content := make([]byte, file.Size)
-	_, err = f.Read(content)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reading CSV file: " + err.Error()})
+	content, ok := readCSVUpload(ctx)
+	if !ok {
 		return
 	}
 
 	// Parse the CSV file
-	judges, err := funcs.ParseJudgeCSV(string(content), hasHeader)
+	judges, err := funcs.ParseJudgeCSV(content, hasHeader)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + err.Error()})
 		return
