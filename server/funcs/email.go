@@ -3,6 +3,7 @@ package funcs
 import (
 	"bytes"
 	"crypto/tls"
+	_ "embed"
 	"fmt"
 	"html/template"
 	"net"
@@ -14,6 +15,11 @@ import (
 	"github.com/sendgrid/sendgrid-go"
 	"github.com/sendgrid/sendgrid-go/helpers/mail"
 )
+
+//go:embed email.html
+var emailTemplateHTML string
+
+var emailTemplate = template.Must(template.New("email.html").Parse(emailTemplateHTML))
 
 // CheckEmail checks to see if the email is valid
 func CheckEmail(email string) bool {
@@ -66,16 +72,11 @@ func SendJudgeEmail(judge *models.Judge, hostname string) error {
 	return err
 }
 
-// FillTemplate fills the email template with the given data
+// FillTemplate fills the embedded email template with the given data
 func FillTemplate(name string, baseUrl string, code string, appName string) ([]byte, error) {
 	var body bytes.Buffer
 
-	t, err := template.ParseFiles("email.html")
-	if err != nil {
-		return nil, err
-	}
-
-	err = t.Execute(&body, struct {
+	err := emailTemplate.Execute(&body, struct {
 		Name      string
 		BaseUrl   string
 		CodeLeft  string

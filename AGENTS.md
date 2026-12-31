@@ -38,7 +38,7 @@ Formatting: Prettier (`.prettierrc`: 4-space indent, single quotes, print width 
 - **`database/`** holds all Mongo queries. Multi-document mutations use `database.WithTransaction` / `WithTransactionItem` (`database/util.go`), and many functions have a `...WithTx` variant taking a `mongo.SessionContext`. Transactions require MongoDB to run as a replica set — that's why the compose files run `init-mongo-rs.sh`.
 - **`judging/`** is the core algorithm: `judging_flow.go` (picking the next project for a judge, skipping/flagging, hiding absent projects, moving judge groups), `comparisons.go` (mutex-guarded matrix of how often project pairs were compared; used to pick least-compared projects), `scoring.go` (Copeland aggregation of each judge's ranking, overall score aggregation). Concurrent `/judge/next` and `/judge/finish` requests are a known hazard (see commit ee5c787) — keep judge-state updates transactional and comparison updates under the mutex.
 - **`logging/`**: audit log via `state.Logger.SystemLogf / JudgeLogf / AdminLogf`; written to memory and the DB, reloaded on restart.
-- `models/` are Mongo/JSON structs (`bson` + `json` tags); `funcs/` has CSV import, email (SMTP or SendGrid, template `server/email.html`), project table-number assignment.
+- `models/` are Mongo/JSON structs (`bson` + `json` tags); `funcs/` has CSV import, email (SMTP or SendGrid, embedded template `server/funcs/email.html`), project table-number assignment.
 
 ## Frontend architecture
 
