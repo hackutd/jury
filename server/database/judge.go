@@ -138,20 +138,11 @@ func UpdateJudgeGroups(db *mongo.Database, sc mongo.SessionContext, judges []*mo
 
 // FindAllJudges returns a list of all judges in the database
 func FindAllJudges(db *mongo.Database, ctx context.Context) ([]*models.Judge, error) {
-	judges := make([]*models.Judge, 0)
 	cursor, err := db.Collection("judges").Find(ctx, gin.H{})
 	if err != nil {
 		return nil, err
 	}
-	for cursor.Next(ctx) {
-		var judge models.Judge
-		err := cursor.Decode(&judge)
-		if err != nil {
-			return nil, err
-		}
-		judges = append(judges, &judge)
-	}
-	return judges, nil
+	return collectCursor[models.Judge](ctx, cursor)
 }
 
 // AggregateJudgeStats aggregates statistics about judges
@@ -180,15 +171,9 @@ func AggregateJudgeStats(db *mongo.Database) (*models.JudgeStats, error) {
 	}
 
 	// Get the first document from the cursor
-	var stats models.JudgeStats
-	cursor.Next(context.Background())
-	err = cursor.Decode(&stats)
+	stats, err := decodeAggregate(context.Background(), cursor, models.JudgeStats{})
 	if err != nil {
-		if err.Error() == "EOF" {
-			stats = models.JudgeStats{Num: 0, AvgSeen: 0, NumActive: 0}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Set the total number of judges

@@ -128,15 +128,9 @@ func AggregateProjectStats(db *mongo.Database) (*models.ProjectStats, error) {
 	}
 
 	// Get the first document from the cursor
-	var stats models.ProjectStats
-	cursor.Next(context.Background())
-	err = cursor.Decode(&stats)
+	stats, err := decodeAggregate(context.Background(), cursor, models.ProjectStats{})
 	if err != nil {
-		if err.Error() == "EOF" {
-			stats = models.ProjectStats{Num: 0, AvgSeen: 0, NumActive: 0}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Set the total number of projects

@@ -39,16 +39,9 @@ func AggregateStats(db *mongo.Database, track string) (*models.Stats, error) {
 	}
 
 	// Get the first document from the cursor
-	var projStatAgg StatsAgg
-	projCursor.Next(context.Background())
-	err = projCursor.Decode(&projStatAgg)
+	projStatAgg, err := decodeAggregate(context.Background(), projCursor, StatsAgg{})
 	if err != nil {
-		// This means no documents were found
-		if err.Error() == "EOF" {
-			projStatAgg = StatsAgg{AvgSeen: 0, Count: 0}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Get the average judge seen using an aggregation pipeline
@@ -73,15 +66,9 @@ func AggregateStats(db *mongo.Database, track string) (*models.Stats, error) {
 	}
 
 	// Get the first document from the cursor
-	var judgeStatAgg StatsAgg
-	judgeCursor.Next(context.Background())
-	err = judgeCursor.Decode(&judgeStatAgg)
+	judgeStatAgg, err := decodeAggregate(context.Background(), judgeCursor, StatsAgg{})
 	if err != nil {
-		if err.Error() == "EOF" {
-			judgeStatAgg = StatsAgg{AvgSeen: 0, Count: 0}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Create the stats object
