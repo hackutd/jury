@@ -1,13 +1,49 @@
 package logging
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"server/models"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
+
+type recordingSink struct {
+	mu      sync.Mutex
+	entries []string
+	err     error
+}
+
+func (s *recordingSink) write(item string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, item)
+	return s.err
+}
+
+func (s *recordingSink) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.entries...)
+}
+
+type blockingSink struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingSink) write(string) error {
+	s.once.Do(func() { close(s.started) })
+	<-s.release
+	return nil
+}
 
 func TestTypeToString(t *testing.T) {
 	tests := []struct {
@@ -86,4 +122,84 @@ func TestJudgeLogfNilJudge(t *testing.T) {
 	if got := logger.Get(); !strings.Contains(got, "| Invalid judge log in attempt") {
 		t.Fatalf("unexpected log line for nil judge: %q", got)
 	}
+}
+
+func TestLoggerWritesAsynchronouslyInOrder(t *testing.T) {
+	sink := &recordingSink{}
+	var errOut bytes.Buffer
+	logger := newLoggerWithSink(sink, &errOut)
+
+	for i := range 5 {
+		if err := logger.SystemLogf("message %d", i); err != nil {
+			t.Fatalf("SystemLogf() returned error: %v", err)
+		}
+	}
+	logger.Close()
+
+	entries := sink.snapshot()
+	if len(entries) != 5 {
+		t.Fatalf("sink received %d entries, want 5", len(entries))
+	}
+	for i, entry := range entries {
+		want := "message " + string(rune('0'+i))
+		if !strings.Contains(entry, want) {
+			t.Fatalf("entry %d = %q, want it to contain %q", i, entry, want)
+		}
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("unexpected error output: %q", errOut.String())
+	}
+}
+
+func TestLoggerReportsSinkErrors(t *testing.T) {
+	sink := &recordingSink{err: errors.New("mongo unavailable")}
+	var errOut bytes.Buffer
+	logger := newLoggerWithSink(sink, &errOut)
+
+	logger.SystemLogf("entry that fails to persist")
+	logger.Close()
+
+	output := errOut.String()
+	if !strings.Contains(output, "failed to write log entry") {
+		t.Fatalf("error output should report a failed log write, got %q", output)
+	}
+	if !strings.Contains(output, "mongo unavailable") {
+		t.Fatalf("error output should include the sink error, got %q", output)
+	}
+	if got := logger.Get(); !strings.Contains(got, "entry that fails to persist") {
+		t.Fatalf("entry should still be retained in memory, got %q", got)
+	}
+}
+
+func TestLoggerDoesNotBlockWhileSinkIsSlow(t *testing.T) {
+	sink := &blockingSink{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	logger := newLoggerWithSink(sink, io.Discard)
+
+	logger.SystemLogf("first")
+	select {
+	case <-sink.started:
+	case <-time.After(time.Second):
+		close(sink.release)
+		logger.Close()
+		t.Fatal("timed out waiting for the writer to start")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		logger.SystemLogf("second")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		close(sink.release)
+		logger.Close()
+		t.Fatal("Logf blocked while a database write was in progress")
+	}
+
+	close(sink.release)
+	logger.Close()
 }

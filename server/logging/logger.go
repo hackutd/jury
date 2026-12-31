@@ -3,6 +3,8 @@ package logging
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"server/database"
 	"server/models"
 	"strings"
@@ -14,10 +16,24 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
+type logSink interface {
+	write(string) error
+}
+
+type mongoLogSink struct {
+	db *mongo.Database
+}
+
 type Logger struct {
 	Mutex  sync.Mutex
 	Memory []string
-	DbRef  *mongo.Database
+
+	sink   logSink
+	queue  chan string
+	wg     sync.WaitGroup
+	closed bool
+	errOut io.Writer
+	errMu  sync.Mutex
 }
 
 type LogType int
@@ -28,7 +44,10 @@ const (
 	Judge
 )
 
-const DbLogLimit = 10000
+const (
+	DbLogLimit   = 10000
+	LogQueueSize = 1024
+)
 
 func NewLogger(db *mongo.Database) (*Logger, error) {
 	// Get all logs from the db
@@ -43,11 +62,69 @@ func NewLogger(db *mongo.Database) (*Logger, error) {
 		memory = append(memory, log.Entries...)
 	}
 
-	return &Logger{
+	logger := &Logger{
 		Mutex:  sync.Mutex{},
 		Memory: memory,
-		DbRef:  db,
-	}, nil
+		sink:   &mongoLogSink{db: db},
+		errOut: os.Stderr,
+	}
+	logger.startWriter()
+	return logger, nil
+}
+
+func newLoggerWithSink(sink logSink, errOut io.Writer) *Logger {
+	logger := &Logger{
+		sink:   sink,
+		errOut: errOut,
+	}
+	logger.startWriter()
+	return logger
+}
+
+func (l *Logger) startWriter() {
+	if l.sink == nil {
+		return
+	}
+	if l.queue == nil {
+		l.queue = make(chan string, LogQueueSize)
+	}
+	if l.errOut == nil {
+		l.errOut = os.Stderr
+	}
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		for item := range l.queue {
+			if err := l.sink.write(item); err != nil {
+				l.reportError(fmt.Sprintf("failed to write log entry to database: %v", err))
+			}
+		}
+	}()
+}
+
+// Close stops accepting new database log writes and waits for queued writes to finish.
+func (l *Logger) Close() {
+	l.Mutex.Lock()
+	if l.closed {
+		l.Mutex.Unlock()
+		return
+	}
+	l.closed = true
+	if l.queue != nil {
+		close(l.queue)
+	}
+	l.Mutex.Unlock()
+	l.wg.Wait()
+}
+
+func (l *Logger) reportError(message string) {
+	l.errMu.Lock()
+	defer l.errMu.Unlock()
+	out := l.errOut
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintln(out, message)
 }
 
 // GetAllDbLogs retrieves all logs from the database.
@@ -81,14 +158,16 @@ func GetAllDbLogs(db *mongo.Database) ([]*models.Log, error) {
 	return logs, nil
 }
 
-func (l *Logger) writeToDb(item string) error {
-	return database.WithTransaction(l.DbRef, func(sc mongo.SessionContext) error {
+func (s *mongoLogSink) write(item string) error {
+	return database.WithTransaction(s.db, func(sc mongo.SessionContext) error {
 		// Insert the log into the database
-		res := l.DbRef.Collection("logs").FindOneAndUpdate(
+		res := s.db.Collection("logs").FindOneAndUpdate(
 			sc,
 			gin.H{},
 			gin.H{"$push": gin.H{"entries": item}, "$inc": gin.H{"count": 1}},
-			options.FindOneAndUpdate().SetSort(gin.H{"time": -1}),
+			options.FindOneAndUpdate().
+				SetSort(gin.H{"time": -1}).
+				SetReturnDocument(options.After),
 		)
 
 		// Check for errors
@@ -104,8 +183,8 @@ func (l *Logger) writeToDb(item string) error {
 		}
 
 		// If the log is too long, create a new log in the db
-		if log.Count > DbLogLimit {
-			_, err = l.DbRef.Collection("logs").InsertOne(sc, models.NewLog())
+		if log.Count >= DbLogLimit {
+			_, err = s.db.Collection("logs").InsertOne(sc, models.NewLog())
 			if err != nil {
 				return err
 			}
@@ -118,19 +197,27 @@ func (l *Logger) writeToDb(item string) error {
 // Logf logs a message to the log file.
 // The time is prepended to the message and a newline is appended.
 func (l *Logger) Logf(t LogType, message string, args ...interface{}) error {
-	l.Mutex.Lock()
-	defer l.Mutex.Unlock()
-
 	// Form output string
 	userInput := fmt.Sprintf(message, args...)
 	output := fmt.Sprintf("[%s] %s | %s", time.Now().Format(time.RFC3339), typeToString(t), userInput)
 
+	l.Mutex.Lock()
 	// Write to memory
 	l.Memory = append(l.Memory, output)
 
-	// Write to database
-	if l.DbRef != nil {
-		_ = l.writeToDb(output)
+	// Queue the database write without waiting for the database.
+	dropped := false
+	if l.sink != nil && l.queue != nil && !l.closed {
+		select {
+		case l.queue <- output:
+		default:
+			dropped = true
+		}
+	}
+	l.Mutex.Unlock()
+
+	if dropped {
+		l.reportError("log queue is full; dropping database log entry: " + output)
 	}
 
 	return nil
