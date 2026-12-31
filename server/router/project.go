@@ -23,37 +23,39 @@ func AddDevpostCsv(ctx *gin.Context) {
 	// Get the state from the context
 	state := GetState(ctx)
 
-	// Get the CSV file from the request
-	file, err := ctx.FormFile("csv")
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading CSV file from request: " + err.Error()})
+	content, ok := readCSVUpload(ctx)
+	if !ok {
 		return
 	}
 
-	// Open the file
-	f, err := file.Open()
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error opening CSV file: " + err.Error()})
-		return
-	}
+	var projects []*models.Project
+	warnings := []string{}
 
-	// Read the file
-	content := make([]byte, file.Size)
-	_, err = f.Read(content)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reading CSV file: " + err.Error()})
-		return
-	}
+	// Parse, number, and insert in one transaction so concurrent imports cannot
+	// be assigned the same table numbers.
+	err := database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting options from database: %w", err)
+		}
+		tableNum, err := database.GetMaxTableNum(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting max project number from database: %w", err)
+		}
+		projects, err = funcs.ParseDevpostCSV(content, tableNum, options)
+		if err != nil {
+			return err
+		}
+		if len(projects) == 0 {
+			return nil
+		}
 
-	// Parse the CSV file
-	projects, err := funcs.ParseDevpostCSV(string(content), state.Db)
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + err.Error()})
-		return
-	}
+		existingProjects, err := database.FindAllProjects(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error finding existing projects: %w", err)
+		}
+		warnings = funcs.DuplicateProjectWarnings(existingProjects, projects)
 
-	// Run the remaining actions in a transaction
-	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
 		if err != nil {
@@ -62,19 +64,30 @@ func AddDevpostCsv(ctx *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		var csvErr *funcs.CSVParseError
+		if errors.As(err, &csvErr) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + csvErr.Error()})
+			return
+		}
 		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	// Reload comparisons after commit (avoid side effects inside tx)
-	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
-		return
+	if len(projects) > 0 {
+		// Reload comparisons after commit (avoid side effects inside tx)
+		if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
+			return
+		}
+	}
+
+	for _, warning := range warnings {
+		state.Logger.AdminLogf("CSV import warning: %s", warning)
 	}
 
 	// Send OK
 	state.Logger.AdminLogf("Added %d projects from Devpost CSV", len(projects))
-	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
+	ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warnings": warnings})
 }
 
 // POST /project/new - AddProject adds a project to the database
@@ -250,40 +263,42 @@ func AddProjectsCsv(ctx *gin.Context) {
 	// Get the state from the context
 	state := GetState(ctx)
 
-	// Get the CSV file from the request
-	file, err := ctx.FormFile("csv")
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading CSV file from request: " + err.Error()})
-		return
-	}
-
 	// Get the hasHeader parameter from the request
 	hasHeader := ctx.PostForm("hasHeader") == "true"
 
-	// Open the file
-	f, err := file.Open()
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error opening CSV file: " + err.Error()})
+	content, ok := readCSVUpload(ctx)
+	if !ok {
 		return
 	}
 
-	// Read the file
-	content := make([]byte, file.Size)
-	_, err = f.Read(content)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reading CSV file: " + err.Error()})
-		return
-	}
+	var projects []*models.Project
+	warnings := []string{}
 
-	// Parse the CSV file
-	projects, err := funcs.ParseProjectCsv(string(content), hasHeader, state.Db)
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + err.Error()})
-		return
-	}
+	// Parse, number, and insert in one transaction so concurrent imports cannot
+	// be assigned the same table numbers.
+	err := database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		options, err := database.GetOptions(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting options from database: %w", err)
+		}
+		tableNum, err := database.GetMaxTableNum(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error getting max project number from database: %w", err)
+		}
+		projects, err = funcs.ParseProjectCsv(content, hasHeader, tableNum, options)
+		if err != nil {
+			return err
+		}
+		if len(projects) == 0 {
+			return nil
+		}
 
-	// Run the remaining actions in a transaction
-	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+		existingProjects, err := database.FindAllProjects(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error finding existing projects: %w", err)
+		}
+		warnings = funcs.DuplicateProjectWarnings(existingProjects, projects)
+
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
 		if err != nil {
@@ -292,19 +307,30 @@ func AddProjectsCsv(ctx *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		var csvErr *funcs.CSVParseError
+		if errors.As(err, &csvErr) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + csvErr.Error()})
+			return
+		}
 		respondWithError(ctx, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	// Reload comparisons after commit (avoid side effects inside tx)
-	if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
-		return
+	if len(projects) > 0 {
+		// Reload comparisons after commit (avoid side effects inside tx)
+		if err = judging.ReloadComparisons(state.Db, context.Background(), state.Comps); err != nil {
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reloading comparisons: " + err.Error()})
+			return
+		}
+	}
+
+	for _, warning := range warnings {
+		state.Logger.AdminLogf("CSV import warning: %s", warning)
 	}
 
 	// Send OK
 	state.Logger.AdminLogf("Added %d projects from CSV", len(projects))
-	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
+	ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warnings": warnings})
 }
 
 // PUT /project/:id - EditProject edits a project in the database

@@ -180,34 +180,17 @@ func AddJudgesCsv(ctx *gin.Context) {
 	// Get the state from the context
 	state := GetState(ctx)
 
-	// Get the CSV file from the request
-	file, err := ctx.FormFile("csv")
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error reading CSV file from request: " + err.Error()})
-		return
-	}
-
 	// Get the form fields from the request
 	hasHeader := ctx.PostForm("hasHeader") == "true"
 	noSend := ctx.PostForm("noSend") == "true"
 
-	// Open the file
-	f, err := file.Open()
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error opening CSV file: " + err.Error()})
-		return
-	}
-
-	// Read the file
-	content := make([]byte, file.Size)
-	_, err = f.Read(content)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "error reading CSV file: " + err.Error()})
+	content, ok := readCSVUpload(ctx)
+	if !ok {
 		return
 	}
 
 	// Parse the CSV file
-	judges, err := funcs.ParseJudgeCSV(string(content), hasHeader)
+	judges, err := funcs.ParseJudgeCSV(content, hasHeader)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "error parsing CSV file: " + err.Error()})
 		return
@@ -224,30 +207,39 @@ func AddJudgesCsv(ctx *gin.Context) {
 		}
 	}
 
-	// Do the remaining actions in a transaction
-	err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
-		// Determine group numbers for the new judges
-		groups, err := database.GetNextNJudgeGroups(state.Db, sc, len(judges), false)
+	warnings := []string{}
+	if len(judges) > 0 {
+		// Do the remaining actions in a transaction
+		err = database.WithTransaction(state.Db, func(sc mongo.SessionContext) error {
+			existingJudges, err := database.FindAllJudges(state.Db, sc)
+			if err != nil {
+				return fmt.Errorf("error finding existing judges: %w", err)
+			}
+			warnings = funcs.DuplicateJudgeWarnings(existingJudges, judges)
+
+			// Determine group numbers for the new judges
+			groups, err := database.GetNextNJudgeGroups(state.Db, sc, len(judges), false)
+			if err != nil {
+				return fmt.Errorf("error getting judge groups: %w", err)
+			}
+
+			// Assign group numbers to the new judges
+			for i, judge := range judges {
+				judge.Group = groups[i]
+			}
+
+			// Insert judges into the database
+			err = database.InsertJudges(state.Db, sc, judges)
+			if err != nil {
+				return fmt.Errorf("error inserting judges into database: %w", err)
+			}
+
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("error getting judge groups: %w", err)
+			respondWithError(ctx, http.StatusInternalServerError, "", err)
+			return
 		}
-
-		// Assign group numbers to the new judges
-		for i, judge := range judges {
-			judge.Group = groups[i]
-		}
-
-		// Insert judges into the database
-		err = database.InsertJudges(state.Db, sc, judges)
-		if err != nil {
-			return fmt.Errorf("error inserting judges into database: %w", err)
-		}
-
-		return nil
-	})
-	if err != nil {
-		respondWithError(ctx, http.StatusInternalServerError, "", err)
-		return
 	}
 
 	// Send emails after commit (avoid side effects inside retryable tx)
@@ -261,9 +253,13 @@ func AddJudgesCsv(ctx *gin.Context) {
 		}
 	}
 
+	for _, warning := range warnings {
+		state.Logger.AdminLogf("CSV import warning: %s", warning)
+	}
+
 	// Send OK
 	state.Logger.AdminLogf("Added %d judges from CSV", len(judges))
-	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
+	ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warnings": warnings})
 }
 
 // GET /judge/welcome - Endpoint to check if a judge has read the welcome message

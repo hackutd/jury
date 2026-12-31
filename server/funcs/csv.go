@@ -3,24 +3,95 @@ package funcs
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/csv"
 	"fmt"
 	"io"
 	"net/http"
-	"server/database"
 	"server/models"
 	"server/util"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/mongo"
 	"golang.org/x/exp/slices"
 )
 
+const utf8BOM = "\xef\xbb\xbf"
+
+// CSVParseError marks an error caused by invalid CSV content, as opposed to a
+// database or internal error, so handlers can respond with 400.
+type CSVParseError struct {
+	Err error
+}
+
+func (e *CSVParseError) Error() string { return e.Err.Error() }
+func (e *CSVParseError) Unwrap() error { return e.Err }
+
+func csvParseErrorf(format string, args ...any) error {
+	return &CSVParseError{Err: fmt.Errorf(format, args...)}
+}
+
+func wrapCSVParseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := err.(*CSVParseError); ok {
+		return err
+	}
+	return &CSVParseError{Err: err}
+}
+
+// newCSVReader strips a leading UTF-8 BOM and returns a reader that allows
+// rows with differing column counts (optional trailing columns).
+func newCSVReader(content string) (*csv.Reader, string) {
+	content = strings.TrimPrefix(content, utf8BOM)
+	r := csv.NewReader(strings.NewReader(content))
+	r.FieldsPerRecord = -1
+	return r, content
+}
+
+func skipCSVHeader(r *csv.Reader) error {
+	_, err := r.Read()
+	if err == io.EOF {
+		return nil
+	}
+	if err != nil {
+		return wrapCSVParseError(fmt.Errorf("error reading CSV header: %w", err))
+	}
+	return nil
+}
+
+func trimRecord(record []string) {
+	for i := range record {
+		record[i] = strings.TrimSpace(record[i])
+	}
+}
+
+func splitChallengeList(raw string) []string {
+	challengeList := []string{}
+	if strings.TrimSpace(raw) == "" {
+		return challengeList
+	}
+	for _, challenge := range strings.Split(raw, ",") {
+		challenge = strings.TrimSpace(challenge)
+		if challenge != "" {
+			challengeList = append(challengeList, challenge)
+		}
+	}
+	return challengeList
+}
+
+func ignoredChallenge(challengeList []string, ignoreTracks []string) bool {
+	for _, ignoreTrack := range ignoreTracks {
+		if slices.Contains(challengeList, ignoreTrack) {
+			return true
+		}
+	}
+	return false
+}
+
 // Read CSV file and return a slice of judge structs
 func ParseJudgeCSV(content string, hasHeader bool) ([]*models.Judge, error) {
-	r := csv.NewReader(strings.NewReader(content))
+	r, content := newCSVReader(content)
 
 	// Empty CSV file
 	if content == "" {
@@ -29,23 +100,35 @@ func ParseJudgeCSV(content string, hasHeader bool) ([]*models.Judge, error) {
 
 	// If the CSV file has a header, skip the first line
 	if hasHeader {
-		r.Read()
+		if err := skipCSVHeader(r); err != nil {
+			return nil, err
+		}
 	}
 
 	// Read the CSV file, looping through each record
-	var judges []*models.Judge
+	judges := []*models.Judge{}
 	for {
 		record, err := r.Read()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, wrapCSVParseError(err)
 		}
 
 		// Make sure the record has 2+ elements (name, email, tracks [optional], notes [optional])
 		if len(record) < 2 {
-			return nil, fmt.Errorf("record does not contain 2-3 (name, email, tracks [optional] notes [optional]) elements: '%s'", strings.Join(record, ","))
+			return nil, csvParseErrorf("record does not contain 2-3 (name, email, tracks [optional] notes [optional]) elements: '%s'", strings.Join(record, ","))
+		}
+
+		trimRecord(record)
+		name := record[0]
+		email := record[1]
+		if name == "" {
+			return nil, csvParseErrorf("judge record is missing a name: '%s'", strings.Join(record, ","))
+		}
+		if email == "" {
+			return nil, csvParseErrorf("judge record is missing an email: '%s'", strings.Join(record, ","))
 		}
 
 		// Assign notes and tracks
@@ -59,9 +142,9 @@ func ParseJudgeCSV(content string, hasHeader bool) ([]*models.Judge, error) {
 		}
 
 		// Add judge to slice
-		judge, err := models.NewJudge(record[0], record[1], track, notes, -1)
+		judge, err := models.NewJudge(name, email, track, notes, -1)
 		if err != nil {
-			return nil, fmt.Errorf("error generating judge code: %w", err)
+			return nil, wrapCSVParseError(fmt.Errorf("error generating judge code: %w", err))
 		}
 		judges = append(judges, judge)
 	}
@@ -69,94 +152,95 @@ func ParseJudgeCSV(content string, hasHeader bool) ([]*models.Judge, error) {
 	return judges, nil
 }
 
-// Read CSV file and return a slice of project structs
-func ParseProjectCsv(content string, hasHeader bool, db *mongo.Database) ([]*models.Project, error) {
-	r := csv.NewReader(strings.NewReader(content))
+// Read CSV file and return a slice of project structs. Table numbers start at
+// startTableNum + 1 for the first non-ignored project.
+func ParseProjectCsv(content string, hasHeader bool, startTableNum int64, options *models.Options) ([]*models.Project, error) {
+	r, content := newCSVReader(content)
 
 	// Empty CSV file
 	if content == "" {
 		return []*models.Project{}, nil
 	}
 
+	if options == nil {
+		options = models.NewOptions()
+	}
+
 	// If the CSV file has a header, skip the first line
 	if hasHeader {
-		r.Read()
-	}
-
-	// Get the starting table number
-	tableNum, err := database.GetMaxTableNum(db, context.Background())
-	if err != nil {
-		return nil, err
-	}
-
-	// Get options from the database
-	options, err := database.GetOptions(db, context.Background())
-	if err != nil {
-		return nil, err
+		if err := skipCSVHeader(r); err != nil {
+			return nil, err
+		}
 	}
 
 	// Read the CSV file, looping through each record
-	var projects []*models.Project
+	tableNum := startTableNum
+	projects := []*models.Project{}
 	for {
 		record, err := r.Read()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, wrapCSVParseError(err)
 		}
 
 		// Make sure the record has at least 3 elements (name, description, URL)
 		if len(record) < 3 {
-			return nil, fmt.Errorf("record contains less than 3 elements: '%s'", strings.Join(record, ","))
+			return nil, csvParseErrorf("record contains less than 3 elements: '%s'", strings.Join(record, ","))
 		}
+
+		trimRecord(record)
 
 		// Get the challenge list
 		challengeList := []string{}
-		if len(record) > 5 && record[5] != "" {
-			challengeList = strings.Split(record[5], ",")
-		}
-		for i := range challengeList {
-			challengeList[i] = strings.TrimSpace(challengeList[i])
+		if len(record) > 5 {
+			challengeList = splitChallengeList(record[5])
 		}
 
 		// If the challenge list contains the ignore track, skip the project
-		ignore := false
-		for _, ignoreTrack := range options.IgnoreTracks {
-			if slices.Contains(challengeList, ignoreTrack) {
-				ignore = true
-				break
-			}
-		}
-		if ignore {
+		if ignoredChallenge(challengeList, options.IgnoreTracks) {
 			continue
 		}
 
 		// Optional fields
-		var tryLink string
-		if len(record) > 3 && record[3] != "" {
+		tryLink := ""
+		if len(record) > 3 {
 			tryLink = record[3]
 		}
-		var videoLink string
-		if len(record) > 4 && record[4] != "" {
+		videoLink := ""
+		if len(record) > 4 {
 			videoLink = record[4]
 		}
 
-		if !util.IsValidHTTPURL(record[2]) {
-			return nil, fmt.Errorf("invalid project url: %s", record[2])
+		name := record[0]
+		description := record[1]
+		url := record[2]
+		if name == "" {
+			return nil, csvParseErrorf("project record is missing a name: '%s'", strings.Join(record, ","))
+		}
+		if description == "" {
+			return nil, csvParseErrorf("project record is missing a description: '%s'", strings.Join(record, ","))
+		}
+		if url == "" {
+			return nil, csvParseErrorf("project record is missing a url: '%s'", strings.Join(record, ","))
+		}
+
+		if !util.IsValidHTTPURL(url) {
+			return nil, csvParseErrorf("invalid project url: %s", url)
 		}
 		if tryLink != "" && !util.IsValidHTTPURL(tryLink) {
-			return nil, fmt.Errorf("invalid try link url: %s", tryLink)
+			return nil, csvParseErrorf("invalid try link url: %s", tryLink)
 		}
 		if videoLink != "" && !util.IsValidHTTPURL(videoLink) {
-			return nil, fmt.Errorf("invalid video link url: %s", videoLink)
+			return nil, csvParseErrorf("invalid video link url: %s", videoLink)
 		}
 
 		// Increment the table number
 		tableNum++
 
 		// Add project to slice
-		projects = append(projects, models.NewProject(record[0], tableNum, util.GroupFromTable(options, tableNum), record[1], record[2], tryLink, videoLink, challengeList))
+		projects = append(projects, models.NewProject(name, tableNum, util.GroupFromTable(options, tableNum), description, url, tryLink, videoLink, challengeList))
 	}
 
 	return projects, nil
@@ -180,44 +264,41 @@ func ParseProjectCsv(content string, hasHeader bool, db *mongo.Database) ([]*mod
 //  12. Team Colleges/Universities - ignore
 //  13. Additional Team Member Count - ignore
 //  14. (and remiaining rows) Custom questions - custom_questions (ignore for now)
-func ParseDevpostCSV(content string, db *mongo.Database) ([]*models.Project, error) {
-	r := csv.NewReader(strings.NewReader(content))
+func ParseDevpostCSV(content string, startTableNum int64, options *models.Options) ([]*models.Project, error) {
+	r, content := newCSVReader(content)
 
 	// Empty CSV file
 	if content == "" {
 		return []*models.Project{}, nil
 	}
 
-	// Skip the first line
-	r.Read()
-
-	// Get the starting table number
-	tableNum, err := database.GetMaxTableNum(db, context.Background())
-	if err != nil {
-		return nil, err
+	if options == nil {
+		options = models.NewOptions()
 	}
 
-	// Get options from the database
-	options, err := database.GetOptions(db, context.Background())
-	if err != nil {
+	// Skip the first line
+	if err := skipCSVHeader(r); err != nil {
 		return nil, err
 	}
 
 	// Read the CSV file, looping through each record
-	var projects []*models.Project
+	tableNum := startTableNum
+	projects := []*models.Project{}
 	for {
 		record, err := r.Read()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, wrapCSVParseError(err)
 		}
 
 		// Make sure the record has 14 or more elements (see above)
 		if len(record) < 13 {
-			return nil, fmt.Errorf("record does not contain 14 or more elements (invalid devpost csv): '%s'", strings.Join(record, ","))
+			return nil, csvParseErrorf("record does not contain 14 or more elements (invalid devpost csv): '%s'", strings.Join(record, ","))
 		}
+
+		trimRecord(record)
 
 		// If the project is a Draft, skip it
 		if record[2] == "Draft" {
@@ -225,34 +306,34 @@ func ParseDevpostCSV(content string, db *mongo.Database) ([]*models.Project, err
 		}
 
 		// Split challenge list into a slice and trim them
-		challengeList := strings.Split(record[9], ",")
-		if record[9] == "" {
-			challengeList = []string{}
-		}
-		for i := range challengeList {
-			challengeList[i] = strings.TrimSpace(challengeList[i])
-		}
+		challengeList := splitChallengeList(record[9])
 
 		// If the challenge list contains the ignore track, skip the project
-		ignore := false
-		for _, ignoreTrack := range options.IgnoreTracks {
-			if slices.Contains(challengeList, ignoreTrack) {
-				ignore = true
-				break
-			}
-		}
-		if ignore {
+		if ignoredChallenge(challengeList, options.IgnoreTracks) {
 			continue
 		}
 
-		if !util.IsValidHTTPURL(record[1]) {
-			return nil, fmt.Errorf("invalid project url: %s", record[1])
+		name := record[0]
+		url := record[1]
+		description := record[6]
+		if name == "" {
+			return nil, csvParseErrorf("devpost record is missing a project title: '%s'", strings.Join(record, ","))
+		}
+		if url == "" {
+			return nil, csvParseErrorf("devpost record is missing a submission url: '%s'", strings.Join(record, ","))
+		}
+		if description == "" {
+			return nil, csvParseErrorf("devpost record is missing a description: '%s'", strings.Join(record, ","))
+		}
+
+		if !util.IsValidHTTPURL(url) {
+			return nil, csvParseErrorf("invalid project url: %s", url)
 		}
 		if record[7] != "" && !util.IsValidHTTPURL(record[7]) {
-			return nil, fmt.Errorf("invalid try link url: %s", record[7])
+			return nil, csvParseErrorf("invalid try link url: %s", record[7])
 		}
 		if record[8] != "" && !util.IsValidHTTPURL(record[8]) {
-			return nil, fmt.Errorf("invalid video link url: %s", record[8])
+			return nil, csvParseErrorf("invalid video link url: %s", record[8])
 		}
 
 		// Increment the table number
@@ -260,11 +341,11 @@ func ParseDevpostCSV(content string, db *mongo.Database) ([]*models.Project, err
 
 		// Add project to slice
 		projects = append(projects, models.NewProject(
-			record[0],
+			name,
 			tableNum,
 			util.GroupFromTable(options, tableNum),
-			record[6],
-			record[1],
+			description,
+			url,
 			record[7],
 			record[8],
 			challengeList,
@@ -272,6 +353,81 @@ func ParseDevpostCSV(content string, db *mongo.Database) ([]*models.Project, err
 	}
 
 	return projects, nil
+}
+
+// DuplicateJudgeWarnings returns human-readable warnings for imported judges
+// whose name or email matches an existing judge or another imported judge.
+func DuplicateJudgeWarnings(existing []*models.Judge, incoming []*models.Judge) []string {
+	warnings := []string{}
+	seenNames := map[string]bool{}
+	seenEmails := map[string]bool{}
+	for _, judge := range existing {
+		if name := strings.ToLower(strings.TrimSpace(judge.Name)); name != "" {
+			seenNames[name] = true
+		}
+		if email := strings.ToLower(strings.TrimSpace(judge.Email)); email != "" {
+			seenEmails[email] = true
+		}
+	}
+	reportedNames := map[string]bool{}
+	reportedEmails := map[string]bool{}
+	for _, judge := range incoming {
+		name := strings.ToLower(strings.TrimSpace(judge.Name))
+		email := strings.ToLower(strings.TrimSpace(judge.Email))
+		if name != "" && seenNames[name] && !reportedNames[name] {
+			warnings = append(warnings, fmt.Sprintf("duplicate judge name: %s", judge.Name))
+			reportedNames[name] = true
+		}
+		if email != "" && seenEmails[email] && !reportedEmails[email] {
+			warnings = append(warnings, fmt.Sprintf("duplicate judge email: %s", judge.Email))
+			reportedEmails[email] = true
+		}
+		if name != "" {
+			seenNames[name] = true
+		}
+		if email != "" {
+			seenEmails[email] = true
+		}
+	}
+	return warnings
+}
+
+// DuplicateProjectWarnings returns human-readable warnings for imported
+// projects whose name or URL matches an existing project or another imported
+// project.
+func DuplicateProjectWarnings(existing []*models.Project, incoming []*models.Project) []string {
+	warnings := []string{}
+	seenNames := map[string]bool{}
+	seenUrls := map[string]bool{}
+	for _, project := range existing {
+		if name := strings.ToLower(strings.TrimSpace(project.Name)); name != "" {
+			seenNames[name] = true
+		}
+		if url := strings.ToLower(strings.TrimSpace(project.Url)); url != "" {
+			seenUrls[url] = true
+		}
+	}
+	reportedNames := map[string]bool{}
+	reportedUrls := map[string]bool{}
+	for _, project := range incoming {
+		name := strings.ToLower(strings.TrimSpace(project.Name))
+		url := strings.ToLower(strings.TrimSpace(project.Url))
+		if name != "" && seenNames[name] && !reportedNames[name] {
+			warnings = append(warnings, fmt.Sprintf("duplicate project name: %s", project.Name))
+			reportedNames[name] = true
+		}
+		if url != "" && seenUrls[url] && !reportedUrls[url] {
+			warnings = append(warnings, fmt.Sprintf("duplicate project url: %s", project.Url))
+			reportedUrls[url] = true
+		}
+		if name != "" {
+			seenNames[name] = true
+		}
+		if url != "" {
+			seenUrls[url] = true
+		}
+	}
+	return warnings
 }
 
 // AddCSVData adds a CSV file to the response
