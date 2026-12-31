@@ -73,6 +73,7 @@ interface VotingProjectInfo {
 
 interface OkResponse {
     ok: number;
+    warnings?: string[];
 }
 
 interface TokenResponse {

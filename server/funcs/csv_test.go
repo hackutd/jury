@@ -419,6 +419,28 @@ func TestParseDevpostCSVEmpty(t *testing.T) {
 	}
 }
 
+func TestDuplicateWarnings(t *testing.T) {
+	existingProjects := []*models.Project{{Name: "Existing", Url: "https://example.com/existing"}}
+	incomingProjects := []*models.Project{
+		{Name: " existing ", Url: "https://example.com/new"},
+		{Name: "Other", Url: "HTTPS://EXAMPLE.COM/EXISTING"},
+	}
+	projectWarnings := DuplicateProjectWarnings(existingProjects, incomingProjects)
+	if len(projectWarnings) != 2 {
+		t.Fatalf("got %d project warnings (%v), want 2", len(projectWarnings), projectWarnings)
+	}
+
+	existingJudges := []*models.Judge{{Name: "Alice", Email: "alice@example.com"}}
+	incomingJudges := []*models.Judge{
+		{Name: "alice", Email: "new@example.com"},
+		{Name: "Bob", Email: "ALICE@example.com"},
+	}
+	judgeWarnings := DuplicateJudgeWarnings(existingJudges, incomingJudges)
+	if len(judgeWarnings) != 2 {
+		t.Fatalf("got %d judge warnings (%v), want 2", len(judgeWarnings), judgeWarnings)
+	}
+}
+
 func TestCreateJudgeCSV(t *testing.T) {
 	judges := []*models.Judge{
 		{

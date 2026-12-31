@@ -355,6 +355,81 @@ func ParseDevpostCSV(content string, startTableNum int64, options *models.Option
 	return projects, nil
 }
 
+// DuplicateJudgeWarnings returns human-readable warnings for imported judges
+// whose name or email matches an existing judge or another imported judge.
+func DuplicateJudgeWarnings(existing []*models.Judge, incoming []*models.Judge) []string {
+	warnings := []string{}
+	seenNames := map[string]bool{}
+	seenEmails := map[string]bool{}
+	for _, judge := range existing {
+		if name := strings.ToLower(strings.TrimSpace(judge.Name)); name != "" {
+			seenNames[name] = true
+		}
+		if email := strings.ToLower(strings.TrimSpace(judge.Email)); email != "" {
+			seenEmails[email] = true
+		}
+	}
+	reportedNames := map[string]bool{}
+	reportedEmails := map[string]bool{}
+	for _, judge := range incoming {
+		name := strings.ToLower(strings.TrimSpace(judge.Name))
+		email := strings.ToLower(strings.TrimSpace(judge.Email))
+		if name != "" && seenNames[name] && !reportedNames[name] {
+			warnings = append(warnings, fmt.Sprintf("duplicate judge name: %s", judge.Name))
+			reportedNames[name] = true
+		}
+		if email != "" && seenEmails[email] && !reportedEmails[email] {
+			warnings = append(warnings, fmt.Sprintf("duplicate judge email: %s", judge.Email))
+			reportedEmails[email] = true
+		}
+		if name != "" {
+			seenNames[name] = true
+		}
+		if email != "" {
+			seenEmails[email] = true
+		}
+	}
+	return warnings
+}
+
+// DuplicateProjectWarnings returns human-readable warnings for imported
+// projects whose name or URL matches an existing project or another imported
+// project.
+func DuplicateProjectWarnings(existing []*models.Project, incoming []*models.Project) []string {
+	warnings := []string{}
+	seenNames := map[string]bool{}
+	seenUrls := map[string]bool{}
+	for _, project := range existing {
+		if name := strings.ToLower(strings.TrimSpace(project.Name)); name != "" {
+			seenNames[name] = true
+		}
+		if url := strings.ToLower(strings.TrimSpace(project.Url)); url != "" {
+			seenUrls[url] = true
+		}
+	}
+	reportedNames := map[string]bool{}
+	reportedUrls := map[string]bool{}
+	for _, project := range incoming {
+		name := strings.ToLower(strings.TrimSpace(project.Name))
+		url := strings.ToLower(strings.TrimSpace(project.Url))
+		if name != "" && seenNames[name] && !reportedNames[name] {
+			warnings = append(warnings, fmt.Sprintf("duplicate project name: %s", project.Name))
+			reportedNames[name] = true
+		}
+		if url != "" && seenUrls[url] && !reportedUrls[url] {
+			warnings = append(warnings, fmt.Sprintf("duplicate project url: %s", project.Url))
+			reportedUrls[url] = true
+		}
+		if name != "" {
+			seenNames[name] = true
+		}
+		if url != "" {
+			seenUrls[url] = true
+		}
+	}
+	return warnings
+}
+
 // AddCSVData adds a CSV file to the response
 func AddCsvData(name string, content []byte, ctx *gin.Context) {
 	ctx.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s.csv", name))

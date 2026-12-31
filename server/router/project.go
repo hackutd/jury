@@ -29,6 +29,7 @@ func AddDevpostCsv(ctx *gin.Context) {
 	}
 
 	var projects []*models.Project
+	warnings := []string{}
 
 	// Parse, number, and insert in one transaction so concurrent imports cannot
 	// be assigned the same table numbers.
@@ -48,6 +49,12 @@ func AddDevpostCsv(ctx *gin.Context) {
 		if len(projects) == 0 {
 			return nil
 		}
+
+		existingProjects, err := database.FindAllProjects(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error finding existing projects: %w", err)
+		}
+		warnings = funcs.DuplicateProjectWarnings(existingProjects, projects)
 
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
@@ -74,9 +81,13 @@ func AddDevpostCsv(ctx *gin.Context) {
 		}
 	}
 
+	for _, warning := range warnings {
+		state.Logger.AdminLogf("CSV import warning: %s", warning)
+	}
+
 	// Send OK
 	state.Logger.AdminLogf("Added %d projects from Devpost CSV", len(projects))
-	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
+	ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warnings": warnings})
 }
 
 // POST /project/new - AddProject adds a project to the database
@@ -261,6 +272,7 @@ func AddProjectsCsv(ctx *gin.Context) {
 	}
 
 	var projects []*models.Project
+	warnings := []string{}
 
 	// Parse, number, and insert in one transaction so concurrent imports cannot
 	// be assigned the same table numbers.
@@ -280,6 +292,12 @@ func AddProjectsCsv(ctx *gin.Context) {
 		if len(projects) == 0 {
 			return nil
 		}
+
+		existingProjects, err := database.FindAllProjects(state.Db, sc)
+		if err != nil {
+			return fmt.Errorf("error finding existing projects: %w", err)
+		}
+		warnings = funcs.DuplicateProjectWarnings(existingProjects, projects)
 
 		// Insert projects into the database
 		err = database.InsertProjects(state.Db, sc, projects)
@@ -306,9 +324,13 @@ func AddProjectsCsv(ctx *gin.Context) {
 		}
 	}
 
+	for _, warning := range warnings {
+		state.Logger.AdminLogf("CSV import warning: %s", warning)
+	}
+
 	// Send OK
 	state.Logger.AdminLogf("Added %d projects from CSV", len(projects))
-	ctx.JSON(http.StatusOK, gin.H{"ok": 1})
+	ctx.JSON(http.StatusOK, gin.H{"ok": 1, "warnings": warnings})
 }
 
 // PUT /project/:id - EditProject edits a project in the database

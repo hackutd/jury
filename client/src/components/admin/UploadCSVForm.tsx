@@ -24,6 +24,7 @@ const UploadCSVForm = (props: UploadCSVFormProps) => {
     const [headerRow, setHeaderRow] = useState(false);
     const [error, setError] = useState<string | null>();
     const [msg, setMsg] = useState<string | null>();
+    const [warnings, setWarnings] = useState<string[]>([]);
     const [noSend, setNoSend] = useState(false);
     const [isUploading, setIsUploading] = useState<boolean>(false);
     const fetchJudgeStats = useAdminStore((state) => state.fetchJudgeStats);
@@ -77,6 +78,7 @@ const UploadCSVForm = (props: UploadCSVFormProps) => {
         setHeaderRow(false);
         setMsg(null);
         setError(null);
+        setWarnings((res.data as OkResponse | null)?.warnings ?? []);
 
         // Show success message
         const resource = props.format === 'judge' ? 'judge' : 'project';
@@ -177,6 +179,14 @@ const UploadCSVForm = (props: UploadCSVFormProps) => {
                             </div>
                         )}
                         {msg && <div className="text-base text-center text-primary">{msg}</div>}
+                        {warnings.length > 0 && (
+                            <div className="text-base text-center text-light">
+                                <div>Warnings:</div>
+                                {warnings.map((warning, index) => (
+                                    <div key={index}>{warning}</div>
+                                ))}
+                            </div>
+                        )}
                         <div className="flex flex-row w-full mt-4 space-x-6">
                             <Button
                                 type="primary"
