@@ -1,9 +1,11 @@
 package funcs
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckEmail(t *testing.T) {
@@ -82,5 +84,48 @@ func TestFillTemplateDoesNotDependOnWorkingDirectory(t *testing.T) {
 
 	if _, err := FillTemplate("Ada Lovelace", "https://jury.example.com", "12345678", "Jury"); err != nil {
 		t.Fatalf("FillTemplate returned error outside package directory: %v", err)
+	}
+}
+
+func TestSendEmailEnforcesSessionDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to start test server: %v", err)
+	}
+	defer ln.Close()
+
+	host, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatalf("failed to split listener address: %v", err)
+	}
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		<-done // Accept the connection but never send an SMTP greeting.
+	}()
+
+	const timeout = 100 * time.Millisecond
+	result := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		result <- sendEmail(host, port, timeout, nil, "from@example.com", []string{"to@example.com"}, []byte("Subject: test\r\n\r\nbody"))
+	}()
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("expected sendEmail to fail on a stalled server")
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("sendEmail took %v, expected it to stop near the %v deadline", elapsed, timeout)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sendEmail did not return after the connection deadline")
 	}
 }

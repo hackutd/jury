@@ -117,13 +117,24 @@ func sendgridEmail(sendgridApiKey string, judge *models.Judge, hostname string) 
 	return err
 }
 
+const smtpTimeout = 5 * time.Second
+
 func sendEmailWithTimeout(host string, port string, auth smtp.Auth, from string, to []string, body []byte) error {
-	// Dial SMTP with 5 second timeout
-	conn, err := net.DialTimeout("tcp", host+":"+port, 5*time.Second)
+	return sendEmail(host, port, smtpTimeout, auth, from, to, body)
+}
+
+func sendEmail(host string, port string, timeout time.Duration, auth smtp.Auth, from string, to []string, body []byte) error {
+	// Dial SMTP with timeout
+	conn, err := net.DialTimeout("tcp", host+":"+port, timeout)
 	if err != nil {
 		return fmt.Errorf("failed to connect to email server: %v", err)
 	}
 	defer conn.Close()
+
+	// Bound the entire SMTP session so a stalled server cannot hold the request open indefinitely.
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return fmt.Errorf("failed to set email connection deadline: %v", err)
+	}
 
 	// Create SMTP client
 	client, err := smtp.NewClient(conn, host)
