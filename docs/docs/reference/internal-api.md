@@ -1060,14 +1060,20 @@ Toggles deliberation mode
 
 ### GET /admin/log
 
-Gets the audit log
+Gets a page of the audit log
 
 -   **Auth**: admin
+-   **Query parameters**:
+    -   `offset` (optional): number of entries to skip, default `0`
+    -   `limit` (optional): maximum number of entries to return, default `1000`, maximum `5000`
 -   **Response**: JSON
 
 ```json
 {
-    "log": "String"
+    "log": "String",
+    "total": 0,
+    "offset": 0,
+    "limit": 1000
 }
 ```
 

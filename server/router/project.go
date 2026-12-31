@@ -986,15 +986,3 @@ func BalanceProjectGroups(ctx *gin.Context) {
 
 	// }
 }
-
-// GET /admin/log - Returns the log file
-func GetLog(ctx *gin.Context) {
-	// Get the state from the context
-	state := GetState(ctx)
-
-	// Get the log file
-	log := state.Logger.Get()
-
-	// Send OK
-	ctx.JSON(http.StatusOK, gin.H{"log": log})
-}

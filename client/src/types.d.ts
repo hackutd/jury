@@ -174,6 +174,9 @@ interface ProjectStats {
 
 interface Log {
     log: string;
+    total: number;
+    offset: number;
+    limit: number;
 }
 
 interface Code {
